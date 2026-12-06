@@ -53,6 +53,54 @@ export function deriveHistory<T extends HistoryMeal>(meals: T[], searchQuery: st
   return { searchResults, selectedDateResults, datesWithMeals, displayMeals: mode === 'search' ? searchResults : mode === 'date' ? selectedDateResults : meals, mode };
 }
 
+export const INITIAL_HISTORY_BATCH = 50;
+
+export type HistoryViewState = {
+  searchQuery: string;
+  selectedDate: string | null;
+  calendarOpen: boolean;
+  calendarMonth: Date;
+  visibleCount: number;
+};
+
+export function createInitialHistoryViewState(now = new Date()): HistoryViewState {
+  return {
+    searchQuery: '',
+    selectedDate: null,
+    calendarOpen: false,
+    calendarMonth: now,
+    visibleCount: INITIAL_HISTORY_BATCH,
+  };
+}
+
+export function applyHistorySearch(state: HistoryViewState, value: string): HistoryViewState {
+  return {
+    ...state,
+    searchQuery: value,
+    selectedDate: value.trim() ? null : state.selectedDate,
+    visibleCount: INITIAL_HISTORY_BATCH,
+  };
+}
+
+export function applyHistoryDateSelection(state: HistoryViewState, date: string): HistoryViewState {
+  return {
+    ...state,
+    searchQuery: '',
+    selectedDate: date,
+    calendarOpen: false,
+    visibleCount: INITIAL_HISTORY_BATCH,
+  };
+}
+
+export function clearHistoryFilter(state: HistoryViewState): HistoryViewState {
+  return {
+    ...state,
+    searchQuery: '',
+    selectedDate: null,
+    visibleCount: INITIAL_HISTORY_BATCH,
+  };
+}
+
 export function buildCalendarMonth(month: Date, datesWithMeals: Set<string>): CalendarDay[] {
   const year = month.getFullYear();
   const monthIndex = month.getMonth();

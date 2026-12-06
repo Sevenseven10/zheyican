@@ -1,4 +1,4 @@
-import { buildCalendarMonth, deriveHistory, isSameMonth, monthFromYearAndIndex, monthKey, parseJumpYear, shiftMonth } from './historyQuery';
+import { applyHistoryDateSelection, applyHistorySearch, buildCalendarMonth, clearHistoryFilter, createInitialHistoryViewState, deriveHistory, INITIAL_HISTORY_BATCH, isSameMonth, monthFromYearAndIndex, monthKey, parseJumpYear, shiftMonth } from './historyQuery';
 
 type TestMeal = { id: string; mealDate: string; mealTime: string; foodText: string };
 const meals: TestMeal[] = [
@@ -50,6 +50,16 @@ export function runHistoryQueryTests() {
   const now = new Date();
   assert(isSameMonth(new Date(), now), '当前月状态失败');
   assert(!isSameMonth(new Date(2023, 4, 1, 12), now) || (now.getFullYear() === 2023 && now.getMonth() === 4), '历史月份状态失败');
+
+  const initialView = createInitialHistoryViewState(new Date(2026, 9, 17, 12));
+  assert(initialView.visibleCount === INITIAL_HISTORY_BATCH && initialView.searchQuery === '' && initialView.selectedDate === null, '历史初始视图状态不正确');
+  const loadedMore = { ...initialView, visibleCount: INITIAL_HISTORY_BATCH * 2 };
+  const searched = applyHistorySearch(loadedMore, '10月17');
+  assert(searched.searchQuery === '10月17' && searched.visibleCount === INITIAL_HISTORY_BATCH, '搜索未重置分页数量');
+  const pickedDate = applyHistoryDateSelection({ ...searched, calendarOpen: true }, '2026-10-17');
+  assert(pickedDate.selectedDate === '2026-10-17' && pickedDate.searchQuery === '' && !pickedDate.calendarOpen && pickedDate.visibleCount === INITIAL_HISTORY_BATCH, '按日期筛选状态转换失败');
+  const cleared = clearHistoryFilter({ ...pickedDate, visibleCount: INITIAL_HISTORY_BATCH * 3 });
+  assert(cleared.selectedDate === null && cleared.searchQuery === '' && cleared.visibleCount === INITIAL_HISTORY_BATCH, '清空筛选状态转换失败');
 }
 
 runHistoryQueryTests();

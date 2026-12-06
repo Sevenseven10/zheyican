@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { getMealPhotoLayout as getNativeMealPhotoLayout } from './photoLayout';
 import { getMealPhotoLayout as getWebMealPhotoLayout } from './platform/layout.web';
 
@@ -29,5 +31,8 @@ for (let count = 1; count <= 6; count += 1) {
 const twoPhotoHeight = getWebMealPhotoLayout(2, width).height;
 const threePhotoHeight = getWebMealPhotoLayout(3, width).height;
 closeTo(twoPhotoHeight, threePhotoHeight, '2-photo and 3-photo Web blocks no longer carry equal visual weight');
+
+const appSource = readFileSync(resolve(process.cwd(), 'App.tsx'), 'utf8');
+assert(!appSource.includes('key={`photo-layout-${count}`}'), 'MealPhotoGrid must not unmount/remount all photos when photo count changes');
 
 console.log('web photo layout tests passed');

@@ -8,19 +8,24 @@ import {
   TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { BRAND_SUBTITLE, BRAND_TITLE, initializeWithMinimum, SPLASH_FADE_MS } from './brandSplash';
-import type { Meal, MealType, PhotoComposition, PhotoDimensions } from './domain/meal';
-import { buildCalendarMonth, deriveHistory, isSameMonth, monthFromYearAndIndex, monthKey, parseJumpYear, shiftMonth } from './historyQuery';
+import { hasUnsavedMealChanges, isValidMealDate, isValidMealTime, MAX_MEAL_PHOTOS, mealTypeForHour, remainingPhotoSlots, resolveMealTypeOnTimeChange } from './domain/meal';
+import type { Meal, MealFormSnapshot, MealType, PhotoComposition, PhotoDimensions } from './domain/meal';
+import { applyHistoryDateSelection, applyHistorySearch, buildCalendarMonth, clearHistoryFilter, createInitialHistoryViewState, deriveHistory, INITIAL_HISTORY_BATCH, isSameMonth, monthFromYearAndIndex, monthKey, parseJumpYear, shiftMonth } from './historyQuery';
+import type { HistoryViewState } from './historyQuery';
 import { getMealPhotoLayout, getPhotoContainerWidth, platformLayout } from './platform/layout';
 import { PhotoGestureSurface } from './platform/photoGestureSurface';
 import { photoInputAvailability } from './platform/photoInput';
 import { startPwaRuntime } from './platform/pwaRuntime';
 import { setShellBackground } from './platform/shellBackground';
 import { confirmDelete } from './platform/confirmDelete';
+import { confirmDiscard } from './platform/confirmDiscard';
+import { showNotice } from './platform/showNotice';
 import { MealDateTimeFields } from './platform/mealDateTimeFields';
 import type { PhotoInputAsset } from './platform/photoInput';
 import { getComposedImageLayout, hasIntrinsicDimensions, normalizePhoto, normalizeRotation } from './photoLayout';
 import { mealRepository, photoRepository } from './storage';
 import { backupAvailable, backupSource, createBackupPart, planBackup, restoreValidatedParts, saveBackupPart, validateRestore } from './storage/backup';
+import { formatLastExportLabel, readLastExportAt, writeLastExportAt } from './storage/lastExportRecord';
 
 type Screen = 'today' | 'add' | 'history' | 'data';
 
@@ -31,7 +36,7 @@ const DARK = '#262725';
 const pad = (n: number) => String(n).padStart(2, '0');
 const dateKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const timeKey = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const defaultType = (): MealType => { const h = new Date().getHours(); return h < 10 ? '早餐' : h < 14 ? '午餐' : h < 21 ? '晚餐' : '加餐'; };
+const defaultType = (d = new Date()): MealType => mealTypeForHour(d.getHours());
 const dateLabel = (key: string) => { const d = new Date(`${key}T12:00:00`); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 const weekLabel = (key: string) => ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][new Date(`${key}T12:00:00`).getDay()];
 
@@ -111,7 +116,7 @@ function MealPhotoGrid({ photos, onPhotoPress, onDimensionsResolved, renderOverl
   const sourceLayout = getMealPhotoLayout(count, containerWidth);
   const scale = compactHeight ? Math.min(1, compactHeight / sourceLayout.height) : 1;
   const layout = scale === 1 ? sourceLayout : { height: sourceLayout.height * scale, frames: sourceLayout.frames.map((frame) => ({ ...frame, top: frame.top * scale, left: frame.left * scale, width: frame.width * scale, height: frame.height * scale })) };
-  return <View key={`photo-layout-${count}`} style={[styles.photoGrid, { height: layout.height }]}>
+  return <View style={[styles.photoGrid, { height: layout.height }]}>
     {photos.map((photo, index) => {
       const frame = layout.frames[index];
       return <View key={photo.uri} style={[styles.mealPhotoFrame, frame]}>
@@ -136,6 +141,8 @@ export default function App() {
   const [meals, setMeals] = useState<Meal[]>([]);
   const [editingMeal, setEditingMeal] = useState<Meal | null>(null);
   const [returnScreen, setReturnScreen] = useState<'today' | 'history'>('today');
+  const [historyView, setHistoryView] = useState<HistoryViewState>(() => createInitialHistoryViewState());
+  const historyScrollYRef = useRef(0);
   const [startup, setStartup] = useState<'loading' | 'fading' | 'ready' | 'error'>('loading');
   const [startupError, setStartupError] = useState<string | null>(null);
   const [orphanCandidates, setOrphanCandidates] = useState<string[] | null>(null);
@@ -170,7 +177,7 @@ export default function App() {
   if (screen === 'add') return <AddMeal meal={editingMeal} onCancel={() => setScreen(returnScreen)} onSave={async () => { await refresh(); setEditingMeal(null); setScreen(returnScreen); }} onDelete={async () => { await refresh(); setEditingMeal(null); setScreen(returnScreen); }} />;
   if (screen === 'data') return <DataBackup meals={meals} onBack={() => setScreen('history')} onRestoreComplete={refresh} />;
   return <View style={styles.app}><StatusBar style="dark" />
-    {screen === 'today' ? <Today meals={today} onAdd={() => go('add')} onEdit={(meal) => edit(meal, 'today')} /> : <History meals={meals} onEdit={(meal) => edit(meal, 'history')} onDataBackup={() => setScreen('data')} />}
+    {screen === 'today' ? <Today meals={today} onAdd={() => go('add')} onEdit={(meal) => edit(meal, 'today')} /> : <History meals={meals} viewState={historyView} onViewStateChange={setHistoryView} initialScrollY={historyScrollYRef.current} onScrollYChange={(y) => { historyScrollYRef.current = y; }} onEdit={(meal) => edit(meal, 'history')} onDataBackup={() => setScreen('data')} />}
     <Nav screen={screen} go={go} />
   </View>;
 }
@@ -188,36 +195,75 @@ function MealItem({ meal, onPress }: { meal: Meal; onPress: () => void }) {
   return <Pressable accessibilityRole="button" onPress={onPress} style={styles.mealItem}><Text style={styles.mealMeta}>{meal.mealType} · {meal.mealTime}</Text><MealPhotoGrid photos={meal.photos} /><Text style={styles.foodText}>{meal.foodText}</Text>{meal.note ? <Text style={styles.note}>{meal.note}</Text> : null}<View style={styles.rule} /></Pressable>;
 }
 
-function History({ meals, onEdit, onDataBackup }: { meals: Meal[]; onEdit: (meal: Meal) => void; onDataBackup: () => void }) {
-  const initialBatch = 50;
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState(() => new Date());
+function History({ meals, viewState, onViewStateChange, initialScrollY, onScrollYChange, onEdit, onDataBackup }: { meals: Meal[]; viewState: HistoryViewState; onViewStateChange: (updater: HistoryViewState | ((current: HistoryViewState) => HistoryViewState)) => void; initialScrollY: number; onScrollYChange: (y: number) => void; onEdit: (meal: Meal) => void; onDataBackup: () => void }) {
+  const { searchQuery, selectedDate, calendarOpen, calendarMonth, visibleCount } = viewState;
   const [monthJumpOpen, setMonthJumpOpen] = useState(false);
-  const [jumpYear, setJumpYear] = useState(() => String(new Date().getFullYear()));
-  const [visibleCount, setVisibleCount] = useState(initialBatch);
+  const [jumpYear, setJumpYear] = useState(() => String(calendarMonth.getFullYear()));
+  const scrollRef = useRef<ScrollView>(null);
+  const pendingScrollRestoreRef = useRef<number | null>(initialScrollY > 0 ? initialScrollY : null);
+  const restoreScrollIfPending = () => {
+    const targetY = pendingScrollRestoreRef.current;
+    if (targetY === null || !scrollRef.current) return;
+    scrollRef.current.scrollTo({ y: targetY, animated: false });
+  };
+  useLayoutEffect(() => {
+    if (pendingScrollRestoreRef.current === null) return;
+    restoreScrollIfPending();
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      restoreScrollIfPending();
+      pendingScrollRestoreRef.current = null;
+    };
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(finish) : null;
+    const timer = raf === null ? setTimeout(finish, 0) : null;
+    return () => {
+      cancelled = true;
+      if (raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, []);
+  const resetScrollPosition = () => {
+    pendingScrollRestoreRef.current = null;
+    onScrollYChange(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+  const captureScrollPosition = () => {
+    const node = scrollRef.current?.getScrollableNode?.() as { scrollTop?: unknown } | null | undefined;
+    if (typeof node?.scrollTop === 'number' && Number.isFinite(node.scrollTop)) onScrollYChange(Math.max(0, node.scrollTop));
+  };
   const history = useMemo(() => deriveHistory(meals, searchQuery, selectedDate), [meals, searchQuery, selectedDate]);
   const calendarDays = useMemo(() => buildCalendarMonth(calendarMonth, history.datesWithMeals), [calendarMonth, history.datesWithMeals]);
-  useEffect(() => { setVisibleCount(initialBatch); }, [history.mode, searchQuery, selectedDate]);
   const visibleMeals = useMemo(() => history.displayMeals.slice(0, visibleCount), [history.displayMeals, visibleCount]);
   const groups = useMemo(() => Array.from(new Set(visibleMeals.map((meal) => meal.mealDate))).map((date) => ({ date, meals: visibleMeals.filter((meal) => meal.mealDate === date).sort((a, b) => a.mealTime.localeCompare(b.mealTime)) })), [visibleMeals]);
-  const updateSearch = (value: string) => { setSearchQuery(value); if (value.trim()) setSelectedDate(null); };
-  const chooseDate = (date: string) => { setSearchQuery(''); setSelectedDate(date); setCalendarOpen(false); };
-  const clearFilter = () => { setSearchQuery(''); setSelectedDate(null); };
-  const moveCalendar = (delta: number) => { setCalendarMonth((month) => shiftMonth(month, delta)); setSelectedDate(null); };
+  const updateSearch = (value: string) => { onViewStateChange((current) => applyHistorySearch(current, value)); resetScrollPosition(); };
+  const chooseDate = (date: string) => { onViewStateChange((current) => applyHistoryDateSelection(current, date)); resetScrollPosition(); };
+  const clearFilter = () => { onViewStateChange((current) => clearHistoryFilter(current)); resetScrollPosition(); };
+  const moveCalendar = (delta: number) => {
+    if (selectedDate !== null) resetScrollPosition();
+    onViewStateChange((current) => ({ ...current, calendarMonth: shiftMonth(current.calendarMonth, delta), selectedDate: null, visibleCount: current.selectedDate !== null ? INITIAL_HISTORY_BATCH : current.visibleCount }));
+  };
   const openMonthJump = () => { setJumpYear(String(calendarMonth.getFullYear())); setMonthJumpOpen(true); };
-  const jumpToMonth = (monthIndex: number) => { const year = parseJumpYear(jumpYear); if (year === null) return; const target = monthFromYearAndIndex(year, monthIndex); if (!target) return; setCalendarMonth(target); setSelectedDate(null); setMonthJumpOpen(false); };
-  const returnToToday = () => { setCalendarMonth(new Date()); setSelectedDate(null); setMonthJumpOpen(false); };
-  return <ScrollView style={styles.screenScroll} contentContainerStyle={[styles.page, platformLayout.page]} showsVerticalScrollIndicator={false}>
+  const jumpToMonth = (monthIndex: number) => {
+    const year = parseJumpYear(jumpYear); if (year === null) return; const target = monthFromYearAndIndex(year, monthIndex); if (!target) return;
+    if (selectedDate !== null) resetScrollPosition();
+    onViewStateChange((current) => ({ ...current, calendarMonth: target, selectedDate: null, visibleCount: current.selectedDate !== null ? INITIAL_HISTORY_BATCH : current.visibleCount }));
+    setMonthJumpOpen(false);
+  };
+  const returnToToday = () => {
+    if (selectedDate !== null) resetScrollPosition();
+    onViewStateChange((current) => ({ ...current, calendarMonth: new Date(), selectedDate: null, visibleCount: current.selectedDate !== null ? INITIAL_HISTORY_BATCH : current.visibleCount }));
+    setMonthJumpOpen(false);
+  };
+  return <ScrollView style={styles.screenScroll} ref={scrollRef} contentContainerStyle={[styles.page, platformLayout.page]} showsVerticalScrollIndicator={false} scrollEventThrottle={16} onContentSizeChange={restoreScrollIfPending} onScrollBeginDrag={() => { pendingScrollRestoreRef.current = null; }} onScroll={(event) => { if (pendingScrollRestoreRef.current !== null) return; onScrollYChange(Math.max(0, event.nativeEvent.contentOffset.y)); }}>
     <Text style={styles.wordmark}>这一餐</Text><Text style={styles.historyTitle}>往前翻</Text>
-    <View style={styles.historyTools}><TextInput accessibilityLabel="搜索吃过什么" value={searchQuery} onChangeText={updateSearch} placeholder="搜索吃过什么" placeholderTextColor="#858680" style={styles.searchInput} returnKeyType="search" /><View style={styles.historyToolActions}>{searchQuery.length > 0 ? <Pressable hitSlop={10} onPress={() => setSearchQuery('')}><Text style={styles.historyToolText}>清空</Text></Pressable> : null}<Pressable hitSlop={10} onPress={() => setCalendarOpen((open) => !open)}><Text style={styles.historyToolText}>{calendarOpen ? '收起月历' : '按日期找'}</Text></Pressable></View></View>
+    <View style={styles.historyTools}><TextInput accessibilityLabel="搜索吃过什么" value={searchQuery} onChangeText={updateSearch} placeholder="搜索吃过什么" placeholderTextColor="#858680" style={styles.searchInput} returnKeyType="search" /><View style={styles.historyToolActions}>{searchQuery.length > 0 ? <Pressable hitSlop={10} onPress={() => updateSearch('')}><Text style={styles.historyToolText}>清空</Text></Pressable> : null}<Pressable hitSlop={10} onPress={() => onViewStateChange((current) => ({ ...current, calendarOpen: !current.calendarOpen }))}><Text style={styles.historyToolText}>{calendarOpen ? '收起月历' : '按日期找'}</Text></Pressable></View></View>
     {calendarOpen ? <View style={styles.calendar}><View style={styles.calendarHeader}><Pressable hitSlop={12} onPress={() => moveCalendar(-1)}><Text style={styles.calendarArrow}>←</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="选择年月" hitSlop={10} onPress={openMonthJump} style={styles.calendarTitleButton}><Text style={styles.calendarTitle}>{calendarMonth.getFullYear()}年 {calendarMonth.getMonth() + 1}月⌄</Text></Pressable><Pressable hitSlop={12} onPress={() => moveCalendar(1)}><Text style={styles.calendarArrow}>→</Text></Pressable></View>{!isSameMonth(calendarMonth, new Date()) ? <Pressable onPress={returnToToday} style={styles.todayShortcut}><Text style={styles.historyToolText}>回到今天</Text></Pressable> : null}{monthJumpOpen ? <View style={styles.monthJumpPanel}><View style={styles.monthJumpTop}><TextInput accessibilityLabel="输入四位年份" value={jumpYear} onChangeText={setJumpYear} keyboardType="number-pad" maxLength={6} placeholder="年份" placeholderTextColor="#858680" style={styles.yearInput} /><Pressable hitSlop={10} onPress={() => setMonthJumpOpen(false)}><Text style={styles.historyToolText}>取消</Text></Pressable></View>{parseJumpYear(jumpYear) === null ? <Text style={styles.yearError}>请输入 1900–2100 的四位年份</Text> : null}<View style={styles.monthGrid}>{Array.from({ length: 12 }, (_, index) => <Pressable accessibilityRole="button" accessibilityLabel={`${index + 1}月`} disabled={parseJumpYear(jumpYear) === null} key={index} onPress={() => jumpToMonth(index)} style={styles.monthChoice}><Text style={[styles.monthChoiceText, parseJumpYear(jumpYear) === null && styles.monthChoiceDisabled]}>{index + 1}月</Text></Pressable>)}</View></View> : null}<View style={styles.calendarWeek}>{['日', '一', '二', '三', '四', '五', '六'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}</View><View style={styles.calendarGrid}>{calendarDays.map((day) => <Pressable accessibilityRole="button" accessibilityLabel={day.date} key={day.date} onPress={() => chooseDate(day.date)} style={[styles.calendarDay, selectedDate === day.date && styles.calendarDaySelected]}><Text style={[styles.calendarDayText, !day.inMonth && styles.calendarDayOutside, selectedDate === day.date && styles.calendarDayTextSelected]}>{day.day}</Text>{day.hasMeals ? <View style={styles.calendarDot} /> : null}</Pressable>)}</View></View> : null}
     <View style={[styles.rule, platformLayout.historyDivider]} />
     {history.mode === 'date' ? <View style={styles.historyContext}><Text style={styles.historyContextText}>{selectedDate?.slice(5).replace('-', '.')} 的记录</Text><Pressable hitSlop={10} onPress={clearFilter}><Text style={styles.historyToolText}>返回全部</Text></Pressable></View> : history.mode === 'search' ? <Text style={styles.historyContextText}>找到 {history.searchResults.length} 餐</Text> : null}
-    {!groups.length ? <View style={styles.empty}><Text style={styles.emptyTitle}>{history.mode === 'timeline' ? '还没有过去的餐次' : '没有找到这一餐'}</Text>{history.mode === 'timeline' ? <Text style={styles.emptyCopy}>从今天开始，慢慢留下一卷生活。</Text> : <Pressable onPress={clearFilter} style={styles.emptyAction}><Text style={styles.emptyActionText}>返回全部历史</Text></Pressable>}</View> : groups.map(({ date, meals: daily }) => <View key={date} style={styles.dayGroup}><View style={styles.dayHeading}><Text style={styles.dayNumber}>{date.slice(5).replace('-', '.')}</Text><Text style={styles.caption}>{weekLabel(date)}</Text></View>{daily.map((meal) => <Pressable accessibilityRole="button" onPress={() => onEdit(meal)} key={meal.id} style={styles.historyMeal}><MealPhotoGrid photos={meal.photos} /><Text style={styles.historyCaption}>{meal.mealType} · {meal.mealTime}　{meal.foodText}</Text></Pressable>)}<View style={styles.rule} /></View>)}
-    {history.displayMeals.length > visibleCount ? <Pressable accessibilityRole="button" onPress={() => setVisibleCount((count) => count + initialBatch)} style={styles.loadMore}><Text style={styles.loadMoreText}>加载更多</Text></Pressable> : null}
-    <Pressable accessibilityRole="button" accessibilityLabel="数据与备份" onPress={onDataBackup} style={[styles.dataBackupEntry, platformLayout.dataBackupEntry]}><Text style={styles.dataBackupEntryText}>数据与备份</Text><Text style={styles.dataBackupEntryHint}>为以后的记录留一份副本</Text></Pressable>
+    {!groups.length ? <View style={styles.empty}><Text style={styles.emptyTitle}>{history.mode === 'timeline' ? '还没有过去的餐次' : '没有找到这一餐'}</Text>{history.mode === 'timeline' ? <Text style={styles.emptyCopy}>从今天开始，慢慢留下一卷生活。</Text> : <Pressable onPress={clearFilter} style={styles.emptyAction}><Text style={styles.emptyActionText}>返回全部历史</Text></Pressable>}</View> : groups.map(({ date, meals: daily }) => <View key={date} style={styles.dayGroup}><View style={styles.dayHeading}><Text style={styles.dayNumber}>{date.slice(5).replace('-', '.')}</Text><Text style={styles.caption}>{weekLabel(date)}</Text></View>{daily.map((meal) => <Pressable accessibilityRole="button" onPress={() => { captureScrollPosition(); onEdit(meal); }} key={meal.id} style={styles.historyMeal}><MealPhotoGrid photos={meal.photos} /><Text style={styles.historyCaption}>{meal.mealType} · {meal.mealTime}　{meal.foodText}</Text></Pressable>)}<View style={styles.rule} /></View>)}
+    {history.displayMeals.length > visibleCount ? <Pressable accessibilityRole="button" onPress={() => onViewStateChange((current) => ({ ...current, visibleCount: current.visibleCount + INITIAL_HISTORY_BATCH }))} style={styles.loadMore}><Text style={styles.loadMoreText}>加载更多</Text></Pressable> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel="数据与备份" onPress={() => { captureScrollPosition(); onDataBackup(); }} style={[styles.dataBackupEntry, platformLayout.dataBackupEntry]}><Text style={styles.dataBackupEntryText}>数据与备份</Text><Text style={styles.dataBackupEntryHint}>为以后的记录留一份副本</Text></Pressable>
   </ScrollView>;
 }
 
@@ -227,9 +273,13 @@ function DataBackup({ meals, onBack, onRestoreComplete }: { meals: Meal[]; onBac
   const [backupPlan, setBackupPlan] = useState<Awaited<ReturnType<typeof planBackup>> | null>(null);
   const [partIndex, setPartIndex] = useState(0);
   const [readyPart, setReadyPart] = useState<Awaited<ReturnType<typeof createBackupPart>> | null>(null);
+  const [lastExportAt, setLastExportAt] = useState<string | null>(() => readLastExportAt());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const photoCount = useMemo(() => meals.reduce((total, meal) => total + meal.photos.length, 0), [meals]);
+  const resetBackupPlan = () => { setBackupPlan(null); setPartIndex(0); setReadyPart(null); };
+  const closeDetail = () => { if (busy) return; resetBackupPlan(); setMessage(''); setDetail(null); };
+  const openDetail = (next: Exclude<BackupDetail, null>) => { resetBackupPlan(); setMessage(''); setDetail(next); };
   const prepareBackup = async () => {
     if (!backupAvailable || !backupSource || busy) return;
     setBusy(true); setMessage('正在计算备份分卷…');
@@ -247,7 +297,12 @@ function DataBackup({ meals, onBack, onRestoreComplete }: { meals: Meal[]; onBac
       await saveBackupPart(readyPart.file);
       setReadyPart(null);
       if (partIndex + 1 < backupPlan.parts.length) { const next = partIndex + 1; setPartIndex(next); setMessage('上一卷已释放，请生成下一卷。'); }
-      else setMessage('备份完成。');
+      else {
+        const exportedAt = writeLastExportAt(new Date().toISOString());
+        if (exportedAt) setLastExportAt(exportedAt);
+        resetBackupPlan();
+        setMessage('导出完成。');
+      }
     } catch (error) { setMessage(error instanceof Error ? error.message : '这一卷暂时无法保存。'); } finally { setBusy(false); }
   };
   const selectRestore = () => {
@@ -279,7 +334,7 @@ function DataBackup({ meals, onBack, onRestoreComplete }: { meals: Meal[]; onBac
   if (detail) {
     const isBackup = detail === 'backup';
     return <ScrollView style={styles.screenScroll} contentContainerStyle={[styles.dataPage, platformLayout.dataPage]} showsVerticalScrollIndicator={false}>
-      <View style={styles.dataHeader}><Pressable accessibilityRole="button" accessibilityLabel="返回数据与备份" hitSlop={12} onPress={() => setDetail(null)}><Text style={styles.dataBack}>返回</Text></Pressable><Text style={styles.wordmark}>这一餐</Text></View>
+      <View style={styles.dataHeader}><Pressable accessibilityRole="button" accessibilityLabel="返回数据与备份" disabled={busy} hitSlop={12} onPress={closeDetail}><Text style={styles.dataBack}>返回</Text></Pressable><Text style={styles.wordmark}>这一餐</Text></View>
       <Text style={styles.dataTitle}>{isBackup ? '备份这一餐' : '恢复备份'}</Text>
       <View style={styles.rule} />
       {isBackup ? <><Text style={styles.dataLead}>将照片和用餐记录整理成多个小型备份包，分批保存到网盘或其他位置。</Text><Text style={styles.dataCopy}>数据保存在本机，建议定期备份。</Text>{backupAvailable ? (backupPlan ? <View style={styles.preparing}><Text style={styles.preparingText}>备份共 {backupPlan.parts.length} 卷</Text>{readyPart ? <Pressable disabled={busy} onPress={() => void savePart()} style={styles.backupAction}><Text style={styles.backupActionTitle}>保存第 {partIndex + 1} / {backupPlan.parts.length} 卷</Text></Pressable> : <Pressable disabled={busy} onPress={() => void preparePart()} style={styles.backupAction}><Text style={styles.backupActionTitle}>{busy ? '正在生成…' : `生成第 ${partIndex + 1} / ${backupPlan.parts.length} 卷`}</Text></Pressable>}</View> : <Pressable disabled={busy} onPress={() => void prepareBackup()} style={styles.backupAction}><Text style={styles.backupActionTitle}>{busy ? '正在准备…' : '准备备份'}</Text></Pressable>) : <View style={styles.preparing}><Text style={styles.preparingText}>备份目前仅在网页版本可用</Text></View>}</> : <><Text style={styles.dataLead}>选择一套完整的备份分卷后，会先全部验证，再逐卷合并恢复。</Text><Text style={styles.dataCopy}>现有记录不会被覆盖。</Text>{backupAvailable ? <Pressable disabled={busy} onPress={selectRestore} style={styles.backupAction}><Text style={styles.backupActionTitle}>{busy ? '正在恢复…' : '选择备份分卷'}</Text></Pressable> : <View style={styles.preparing}><Text style={styles.preparingText}>恢复目前仅在网页版本可用</Text></View>}</>}
@@ -290,9 +345,9 @@ function DataBackup({ meals, onBack, onRestoreComplete }: { meals: Meal[]; onBac
     <View style={styles.dataHeader}><Pressable accessibilityRole="button" accessibilityLabel="返回历史" hitSlop={12} onPress={onBack}><Text style={styles.dataBack}>返回</Text></Pressable><Text style={styles.wordmark}>这一餐</Text></View>
     <Text style={styles.dataTitle}>数据与备份</Text>
     <View style={styles.rule} />
-    <View style={styles.backupStatus}><Text style={styles.backupStatusLabel}>最近备份：从未备份</Text><Text style={styles.backupStatusCount}>{meals.length} 餐 · {photoCount} 张照片</Text></View>
-    <Pressable accessibilityRole="button" onPress={() => setDetail('backup')} style={styles.backupAction}><Text style={styles.backupActionTitle}>备份这一餐</Text><Text style={styles.backupActionCopy}>将照片和用餐记录整理成备份文件，可保存到网盘或其他位置。</Text></Pressable>
-    <Pressable accessibilityRole="button" onPress={() => setDetail('restore')} style={styles.backupAction}><Text style={styles.backupActionTitle}>恢复备份</Text><Text style={styles.backupActionCopy}>从以前保存的「这一餐」备份中恢复记录。</Text></Pressable>
+    <View style={styles.backupStatus}><Text style={styles.backupStatusLabel}>{formatLastExportLabel(lastExportAt)}</Text><Text style={styles.backupStatusCount}>{meals.length} 餐 · {photoCount} 张照片</Text></View>
+    <Pressable accessibilityRole="button" onPress={() => openDetail('backup')} style={styles.backupAction}><Text style={styles.backupActionTitle}>备份这一餐</Text><Text style={styles.backupActionCopy}>将照片和用餐记录整理成备份文件，可保存到网盘或其他位置。</Text></Pressable>
+    <Pressable accessibilityRole="button" onPress={() => openDetail('restore')} style={styles.backupAction}><Text style={styles.backupActionTitle}>恢复备份</Text><Text style={styles.backupActionCopy}>从以前保存的「这一餐」备份中恢复记录。</Text></Pressable>
   </ScrollView>;
 }
 
@@ -380,21 +435,64 @@ function CameraScreen({ onCancel, onCaptured }: { onCancel: () => void; onCaptur
 function AddMeal({ meal, onCancel, onSave, onDelete }: { meal: Meal | null; onCancel: () => void; onSave: () => void; onDelete: () => Promise<void> }) {
   const nowAtOpen = useRef(new Date()).current;
   const draftIdentity = useRef(meal ? null : { id: `${nowAtOpen.getTime()}-${Math.random().toString(36).slice(2)}`, createdAt: nowAtOpen.toISOString() }).current;
-  const [photos, setPhotos] = useState<PhotoComposition[]>(() => (meal?.photos ?? []).map(normalizePhoto)); const [food, setFood] = useState(meal?.foodText ?? ''); const [note, setNote] = useState(meal?.note ?? ''); const [type, setType] = useState<MealType>(meal?.mealType ?? defaultType()); const [mealDate, setMealDate] = useState(meal?.mealDate ?? dateKey(nowAtOpen)); const [mealTime, setMealTime] = useState(meal?.mealTime ?? timeKey(nowAtOpen)); const [cameraOpen, setCameraOpen] = useState(false); const [compositionIndex, setCompositionIndex] = useState<number | null>(null); const [saving, setSaving] = useState(false); const [deleting, setDeleting] = useState(false); const [permission, requestPermission] = useCameraPermissions(); const newPhotoUris = useRef(new Set<string>()); const initialPhotoUris = useRef(new Set((meal?.photos ?? []).map((photo) => normalizePhoto(photo).uri)));
+  const initialSnapshot = useRef<MealFormSnapshot>({
+    photos: (meal?.photos ?? []).map(normalizePhoto),
+    food: meal?.foodText ?? '',
+    note: meal?.note ?? '',
+    type: meal?.mealType ?? defaultType(nowAtOpen),
+    mealDate: meal?.mealDate ?? dateKey(nowAtOpen),
+    mealTime: meal?.mealTime ?? timeKey(nowAtOpen),
+  }).current;
+  const [photos, setPhotos] = useState<PhotoComposition[]>(() => initialSnapshot.photos); const photosRef = useRef<PhotoComposition[]>(initialSnapshot.photos); const [food, setFood] = useState(initialSnapshot.food); const [note, setNote] = useState(initialSnapshot.note); const [type, setType] = useState<MealType>(initialSnapshot.type); const [mealDate, setMealDate] = useState(initialSnapshot.mealDate); const [mealTime, setMealTime] = useState(initialSnapshot.mealTime); const hasManualTypeSelection = useRef(false); const [cameraOpen, setCameraOpen] = useState(false); const [compositionIndex, setCompositionIndex] = useState<number | null>(null); const [pickingPhotos, setPickingPhotos] = useState(false); const pickingPhotosRef = useRef(false); const [saving, setSaving] = useState(false); const [deleting, setDeleting] = useState(false); const [permission, requestPermission] = useCameraPermissions(); const newPhotoUris = useRef(new Set<string>()); const initialPhotoUris = useRef(new Set(initialSnapshot.photos.map((photo) => photo.uri)));
+  const updatePhotos = (updater: PhotoComposition[] | ((current: PhotoComposition[]) => PhotoComposition[])) => {
+    setPhotos((current) => {
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      photosRef.current = next;
+      return next;
+    });
+  };
+  const withPhotoPickLock = async (task: () => Promise<void>) => {
+    if (pickingPhotosRef.current || saving || deleting) return;
+    if (remainingPhotoSlots(photosRef.current.length) <= 0) return;
+    pickingPhotosRef.current = true;
+    setPickingPhotos(true);
+    try { await task(); } finally { pickingPhotosRef.current = false; setPickingPhotos(false); }
+  };
+  const handleTimeChange = (nextTime: string) => {
+    setMealTime(nextTime);
+    setType((current) => resolveMealTypeOnTimeChange({ isEditing: Boolean(meal), hasManualTypeSelection: hasManualTypeSelection.current, currentType: current, nextMealTime: nextTime }));
+  };
+  const handleTypeSelect = (nextType: MealType) => {
+    hasManualTypeSelection.current = true;
+    setType(nextType);
+  };
   const deletePhotoFile = async (uri: string) => { try { await photoRepository.deletePhoto(uri); } catch { /* A failed cleanup must not corrupt the saved Meal. */ } };
   const cleanupNewPhotos = async () => { await Promise.all(Array.from(newPhotoUris.current).map(deletePhotoFile)); newPhotoUris.current.clear(); };
-  const cancel = async () => { await cleanupNewPhotos(); onCancel(); };
+  const cancel = async () => {
+    if (saving || deleting || pickingPhotosRef.current) return;
+    if (hasUnsavedMealChanges(initialSnapshot, { food, note, type, mealDate, mealTime, photos }) && !await confirmDiscard()) return;
+    await cleanupNewPhotos();
+    onCancel();
+  };
   const persistPhotos = async (assets: Array<{ uri: string; width?: number; height?: number }>) => {
+    const slots = remainingPhotoSlots(photosRef.current.length);
+    const toPersist = assets.slice(0, slots);
+    if (!toPersist.length) return;
     await photoRepository.ensurePhotoDirectory();
-    const stored = await Promise.all(assets.map((asset) => photoRepository.persistPhoto(asset)));
+    const stored = await Promise.all(toPersist.map((asset) => photoRepository.persistPhoto(asset)));
     stored.forEach((photo) => newPhotoUris.current.add(photo.uri));
-    setPhotos((previous) => [...previous, ...stored].slice(0, 6));
+    const nextPhotos = [...photosRef.current, ...stored].slice(0, MAX_MEAL_PHOTOS);
+    photosRef.current = nextPhotos;
+    setPhotos(nextPhotos);
   };
   const persistWebPhotos = async (assets: PhotoInputAsset[]) => {
     if (!photoRepository.persistBlob) throw new Error('当前浏览器无法保存照片。');
+    const slots = remainingPhotoSlots(photosRef.current.length);
+    const toPersist = assets.slice(0, slots);
+    if (!toPersist.length) return;
     const stored: PhotoComposition[] = [];
     try {
-      for (const asset of assets) {
+      for (const asset of toPersist) {
         stored.push(await photoRepository.persistBlob(asset.blob, {
           mimeType: asset.mimeType,
           originalWidth: asset.originalWidth,
@@ -406,7 +504,9 @@ function AddMeal({ meal, onCancel, onSave, onDelete }: { meal: Meal | null; onCa
       throw error;
     }
     stored.forEach((photo) => newPhotoUris.current.add(photo.uri));
-    setPhotos((previous) => [...previous, ...stored].slice(0, 6));
+    const nextPhotos = [...photosRef.current, ...stored].slice(0, MAX_MEAL_PHOTOS);
+    photosRef.current = nextPhotos;
+    setPhotos(nextPhotos);
   };
   const runWebPhotoInput = async (load: () => Promise<PhotoInputAsset[]>) => {
     try {
@@ -414,31 +514,37 @@ function AddMeal({ meal, onCancel, onSave, onDelete }: { meal: Meal | null; onCa
       if (selected.length) await persistWebPhotos(selected);
     } catch (error) {
       const message = error instanceof Error ? error.message : '照片没有保存，请重试。';
-      Alert.alert('照片暂时无法使用', message);
+      showNotice('照片暂时无法使用', message);
     }
   };
   const choose = async () => {
-    if (photoInputAvailability.selectPhotos) {
-      await runWebPhotoInput(() => photoInputAvailability.selectPhotos!(Math.max(1, 6 - photos.length)));
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: Math.max(1, 6 - photos.length), quality: 1 });
-    if (!result.canceled) await persistPhotos(result.assets);
+    await withPhotoPickLock(async () => {
+      const limit = remainingPhotoSlots(photosRef.current.length);
+      if (limit <= 0) return;
+      if (photoInputAvailability.selectPhotos) {
+        await runWebPhotoInput(() => photoInputAvailability.selectPhotos!(limit));
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: limit, quality: 1 });
+      if (!result.canceled) await persistPhotos(result.assets);
+    });
   };
   const openCamera = async () => {
-    if (photoInputAvailability.capturePhoto) {
-      await runWebPhotoInput(photoInputAvailability.capturePhoto);
-      return;
-    }
-    const cameraPermission = permission?.granted ? permission : await requestPermission();
-    if (!cameraPermission.granted) return Alert.alert('需要相机权限', '开启权限后即可拍下这一餐。');
-    setCameraOpen(true);
+    await withPhotoPickLock(async () => {
+      if (photoInputAvailability.capturePhoto) {
+        await runWebPhotoInput(photoInputAvailability.capturePhoto);
+        return;
+      }
+      const cameraPermission = permission?.granted ? permission : await requestPermission();
+      if (!cameraPermission.granted) return showNotice('需要相机权限', '开启权限后即可拍下这一餐。');
+      setCameraOpen(true);
+    });
   };
   const save = async () => {
-    if (saving || deleting) return;
-    if (!photos.length) return Alert.alert('先放一张照片', '一餐至少需要一张照片。');
-    if (!food.trim()) return Alert.alert('写下吃了什么', '用一句话留住这一餐。');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(mealDate) || !/^\d{2}:\d{2}$/.test(mealTime)) return Alert.alert('日期或时间不正确', '请检查用餐日期和时间。');
+    if (saving || deleting || pickingPhotosRef.current) return;
+    if (!photos.length) return showNotice('先放一张照片', '一餐至少需要一张照片。');
+    if (!food.trim()) return showNotice('写下吃了什么', '用一句话留住这一餐。');
+    if (!isValidMealDate(mealDate) || !isValidMealTime(mealTime)) return showNotice('日期或时间不正确', '请检查用餐日期和时间。');
     setSaving(true);
     try {
       const nextMeal: Meal = meal ? { ...meal, mealDate, mealTime, mealType: type, photos, foodText: food.trim(), note: note.trim() || null } : { id: draftIdentity!.id, createdAt: draftIdentity!.createdAt, mealDate, mealTime, mealType: type, photos, foodText: food.trim(), note: note.trim() || null };
@@ -448,15 +554,15 @@ function AddMeal({ meal, onCancel, onSave, onDelete }: { meal: Meal | null; onCa
       await Promise.all(removedExistingPhotos.map(deletePhotoFile));
       newPhotoUris.current.clear();
       try { await onSave(); }
-      catch { Alert.alert('记录已保存', '本地记录已经写入；列表刷新失败，请返回后重试查看。'); }
+      catch { showNotice('记录已保存', '本地记录已经写入；列表刷新失败，请返回后重试查看。'); }
     } catch {
-      Alert.alert('保存失败', '这条记录暂时没有保存，请重试。');
+      showNotice('保存失败', '这条记录暂时没有保存，请重试。');
     } finally {
       setSaving(false);
     }
   };
   const deleteMeal = async () => {
-    if (!meal || deleting || saving || !await confirmDelete()) return;
+    if (!meal || deleting || saving || pickingPhotosRef.current || !await confirmDelete()) return;
     setDeleting(true);
     try {
       await mealRepository.deleteMeal(meal.id);
@@ -466,21 +572,21 @@ function AddMeal({ meal, onCancel, onSave, onDelete }: { meal: Meal | null; onCa
       await onDelete();
     } catch {
       setDeleting(false);
-      Alert.alert('删除失败', '这条记录暂时没有删除，请重试。');
+      showNotice('删除失败', '这条记录暂时没有删除，请重试。');
     }
   };
-  const removePhoto = async (index: number) => { const uri = photos[index].uri; setPhotos((current) => current.filter((_, itemIndex) => itemIndex !== index)); if (newPhotoUris.current.has(uri)) { newPhotoUris.current.delete(uri); await deletePhotoFile(uri); } };
-  const move = (index: number, direction: -1 | 1) => { const next = [...photos]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; setPhotos(next); };
-  if (cameraOpen && permission?.granted) return <CameraScreen onCancel={() => setCameraOpen(false)} onCaptured={async (photo) => { await persistPhotos([photo]); setCameraOpen(false); }} />;
-  if (compositionIndex !== null) return <PhotoComposer photo={photos[compositionIndex]} onCancel={() => setCompositionIndex(null)} onDimensionsResolved={(dimensions) => setPhotos((current) => current.map((item, index) => index === compositionIndex ? { ...item, originalWidth: dimensions.width, originalHeight: dimensions.height } : item))} onDone={(photo) => { setPhotos((current) => current.map((item, index) => index === compositionIndex ? photo : item)); setCompositionIndex(null); }} />;
+  const removePhoto = async (index: number) => { const uri = photos[index].uri; updatePhotos((current) => current.filter((_, itemIndex) => itemIndex !== index)); if (newPhotoUris.current.has(uri)) { newPhotoUris.current.delete(uri); await deletePhotoFile(uri); } };
+  const move = (index: number, direction: -1 | 1) => { const next = [...photos]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; updatePhotos(next); };
+  if (cameraOpen && permission?.granted) return <CameraScreen onCancel={() => setCameraOpen(false)} onCaptured={async (photo) => { await withPhotoPickLock(async () => { await persistPhotos([photo]); }); setCameraOpen(false); }} />;
+  if (compositionIndex !== null) return <PhotoComposer photo={photos[compositionIndex]} onCancel={() => setCompositionIndex(null)} onDimensionsResolved={(dimensions) => updatePhotos((current) => current.map((item, index) => index === compositionIndex ? { ...item, originalWidth: dimensions.width, originalHeight: dimensions.height } : item))} onDone={(photo) => { updatePhotos((current) => current.map((item, index) => index === compositionIndex ? photo : item)); setCompositionIndex(null); }} />;
   return <View style={styles.addApp}><StatusBar style="light" /><ScrollView style={styles.screenScroll} contentContainerStyle={[styles.addPage, platformLayout.addPage, styles.editorPage]} keyboardShouldPersistTaps="handled">
-    <View style={styles.addNavigation}><Pressable hitSlop={12} onPress={cancel}><Text style={styles.addCancel}>取消</Text></Pressable></View>
+    <View style={styles.addNavigation}><Pressable hitSlop={12} onPress={() => void cancel()}><Text style={styles.addCancel}>取消</Text></Pressable></View>
     <Text style={[styles.addTitle, styles.editorTitle]}>{meal ? '编辑这一餐' : '添加一餐'}</Text><View style={styles.addRule} />
-    <View style={[styles.addPhotoSection, styles.editorPhotoSection]}><Text style={styles.photoLabel}>照片</Text>{photos.length ? <MealPhotoGrid compactHeight={174} photos={photos} onPhotoPress={setCompositionIndex} onDimensionsResolved={(index, dimensions) => setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalWidth: dimensions.width, originalHeight: dimensions.height } : item))} renderOverlay={(index) => <View style={[styles.photoControls, styles.editorPhotoControls]}><Pressable hitSlop={8} onPress={() => move(index, -1)}><Text style={[styles.photoControl, styles.editorPhotoControl]}>‹</Text></Pressable><Pressable hitSlop={8} onPress={() => removePhoto(index)}><Text style={[styles.remove, styles.editorRemove]}>×</Text></Pressable><Pressable hitSlop={8} onPress={() => move(index, 1)}><Text style={[styles.photoControl, styles.editorPhotoControl]}>›</Text></Pressable></View>} /> : <Pressable accessibilityRole="button" accessibilityLabel="选择照片" onPress={choose} style={styles.photoEmpty}><Text style={styles.photoEmptyText}>＋</Text></Pressable>}
-      {photos.length > 0 && photos.length < 6 && (photoInputAvailability.enabled ? <View style={[styles.photoActions, styles.editorPhotoActions]}>{photoInputAvailability.showCameraAction && <Pressable onPress={openCamera} style={styles.photoAction}><Text style={styles.photoActionText}>拍照</Text></Pressable>}<Pressable onPress={choose} style={[styles.photoAction, styles.editorPhotoAction]}><Text style={[styles.photoActionText, styles.editorPhotoActionText]}>选择照片</Text></Pressable></View> : <Text style={styles.webPhotoPlaceholder}>{photoInputAvailability.message}</Text>)}</View>
+    <View style={[styles.addPhotoSection, styles.editorPhotoSection]}><Text style={styles.photoLabel}>照片</Text>{photos.length ? <MealPhotoGrid compactHeight={174} photos={photos} onPhotoPress={setCompositionIndex} onDimensionsResolved={(index, dimensions) => updatePhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, originalWidth: dimensions.width, originalHeight: dimensions.height } : item))} renderOverlay={(index) => <View style={[styles.photoControls, styles.editorPhotoControls]}><Pressable hitSlop={8} onPress={() => move(index, -1)}><Text style={[styles.photoControl, styles.editorPhotoControl]}>‹</Text></Pressable><Pressable hitSlop={8} onPress={() => removePhoto(index)}><Text style={[styles.remove, styles.editorRemove]}>×</Text></Pressable><Pressable hitSlop={8} onPress={() => move(index, 1)}><Text style={[styles.photoControl, styles.editorPhotoControl]}>›</Text></Pressable></View>} /> : <Pressable accessibilityRole="button" accessibilityLabel="选择照片" disabled={pickingPhotos || saving || deleting} onPress={() => void choose()} style={styles.photoEmpty}><Text style={styles.photoEmptyText}>＋</Text></Pressable>}
+      {photos.length > 0 && photos.length < MAX_MEAL_PHOTOS && (photoInputAvailability.enabled ? <View style={[styles.photoActions, styles.editorPhotoActions]}>{photoInputAvailability.showCameraAction && <Pressable disabled={pickingPhotos || saving || deleting} onPress={openCamera} style={styles.photoAction}><Text style={styles.photoActionText}>拍照</Text></Pressable>}<Pressable disabled={pickingPhotos || saving || deleting} onPress={choose} style={[styles.photoAction, styles.editorPhotoAction]}><Text style={[styles.photoActionText, styles.editorPhotoActionText]}>选择照片</Text></Pressable></View> : <Text style={styles.webPhotoPlaceholder}>{photoInputAvailability.message}</Text>)}</View>
     <TextInput value={food} onChangeText={setFood} placeholder="吃了什么？" placeholderTextColor="#92938E" multiline style={[styles.foodInput, styles.editorFoodInput]} />
-    <MealDateTimeFields date={mealDate} time={mealTime} onDateChange={setMealDate} onTimeChange={setMealTime} />
-    <View style={[styles.typeRow, styles.editorTypeRow]}>{(['早餐', '午餐', '晚餐', '加餐'] as MealType[]).map((item) => <Pressable key={item} onPress={() => setType(item)} style={[styles.typeChoice, styles.editorTypeChoice]}><Text style={[styles.typeText, styles.editorTypeText, type === item && styles.typeSelected]}>{item}{type === item ? '　●' : ''}</Text></Pressable>)}</View>
+    <MealDateTimeFields date={mealDate} time={mealTime} onDateChange={setMealDate} onTimeChange={handleTimeChange} />
+    <View style={[styles.typeRow, styles.editorTypeRow]}>{(['早餐', '午餐', '晚餐', '加餐'] as MealType[]).map((item) => <Pressable key={item} onPress={() => handleTypeSelect(item)} style={[styles.typeChoice, styles.editorTypeChoice]}><Text style={[styles.typeText, styles.editorTypeText, type === item && styles.typeSelected]}>{item}{type === item ? '　●' : ''}</Text></Pressable>)}</View>
     <TextInput value={note} onChangeText={setNote} placeholder="备注（可选）" placeholderTextColor="#92938E" multiline style={[styles.noteInput, styles.editorNoteInput]} />
   </ScrollView><View nativeID="add-action-dock" style={[styles.addActionDock, platformLayout.addActionDock]}><Pressable disabled={saving || deleting} onPress={() => void save()} style={[styles.save, styles.editorSave, platformLayout.addSave, (saving || deleting) && styles.saveDisabled]}><Text style={[styles.saveText, styles.editorSaveText]}>{saving ? '正在保存…' : meal ? '保存修改' : '保存这一餐'}</Text></Pressable>{meal ? <Pressable accessibilityRole="button" disabled={deleting || saving} onPress={() => void deleteMeal()} style={[styles.deleteMeal, styles.editorDeleteMeal]}><Text style={[styles.deleteMealText, styles.editorDeleteMealText, (deleting || saving) && styles.deleteMealDisabled]}>{deleting ? '正在删除…' : '删除这一餐'}</Text></Pressable> : null}</View></View>;
 }
