@@ -19,7 +19,7 @@ export function MealDateTimeFields({ date, time, onDateChange, onTimeChange }: P
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 22, marginTop: 18 },
-  dateField: { flex: 1.35, flexDirection: 'row', alignItems: 'center', minWidth: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(243, 242, 237, 0.14)' },
-  timeField: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(243, 242, 237, 0.14)' },
+  dateField: { flex: 1.35, flexDirection: 'row', alignItems: 'center', minWidth: 0, paddingBottom: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(243, 242, 237, 0.14)' },
+  timeField: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0, paddingBottom: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(243, 242, 237, 0.14)' },
   label: { color: '#858680', fontSize: 12, marginRight: 8, flexShrink: 0 },
 });
