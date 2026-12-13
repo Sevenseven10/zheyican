@@ -102,6 +102,7 @@ export function selectWebPhotos(
     input.multiple = source === 'library';
     if (source === 'camera') input.setAttribute('capture', 'environment');
     input.style.display = 'none';
+    input.style.colorScheme = 'dark';
     document.body.appendChild(input);
 
     let settled = false;

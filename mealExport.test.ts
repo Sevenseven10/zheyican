@@ -129,7 +129,7 @@ const polaroidModalSource = readFileSync(resolve(process.cwd(), 'export/Polaroid
 
 assert.ok(appSource.includes('navDotActive'), 'Bottom nav must include active indicator dot');
 assert.ok(appSource.includes('导出 →') && appSource.includes('导入 →'), 'Backup screen must show clickable arrow hints');
-assert.ok(appSource.includes('emptyTodayAction'), 'Today empty state must use rectangular border button');
+assert.ok(appSource.includes('MEAL MEMORY · V1.0'), 'Splash screen should show V1.0 version mark');
 assert.ok(appSource.includes('searchIconRing') && appSource.includes('searchIconHandle'), 'History search bar must include magnifying glass icon');
 assert.ok(appSource.includes('月度小票'), 'History screen must expose Monthly Receipt trigger');
 assert.ok(appSource.includes('制成相纸'), 'Meal cards must expose Polaroid trigger');
