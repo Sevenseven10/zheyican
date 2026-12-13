@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { Meal } from './domain/meal';
+import {
+  buildMonthlyReceiptData,
+  buildReceiptFilename,
+  generateBarcodeBars,
+  listReceiptMonths,
+} from './export/monthlyReceiptLogic';
+import {
+  buildPolaroidFilename,
+  clampPolaroidPhotoIndex,
+  formatPolaroidCaption,
+  formatPolaroidHeadline,
+} from './export/polaroidLogic';
+import { computeExportDpr } from './export/canvasUtils';
+
+const samplePhoto = (id: string) => ({
+  uri: `zheyican-photo:${id}`,
+  originalWidth: 1200,
+  originalHeight: 900,
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+});
+
+const meals: Meal[] = [
+  {
+    id: 'm1',
+    createdAt: '2026-08-05T08:10:00.000Z',
+    mealDate: '2026-08-05',
+    mealTime: '08:10',
+    mealType: '早餐',
+    photos: [samplePhoto('p1')],
+    foodText: '燕麦拿铁与牛角包',
+    note: null,
+  },
+  {
+    id: 'm2',
+    createdAt: '2026-08-18T13:16:00.000Z',
+    mealDate: '2026-08-18',
+    mealTime: '13:16',
+    mealType: '午餐',
+    photos: [samplePhoto('p2'), samplePhoto('p3')],
+    foodText: '轻食，沙拉，甜品',
+    note: '靠窗晒太阳',
+  },
+  {
+    id: 'm3',
+    createdAt: '2026-08-18T19:05:00.000Z',
+    mealDate: '2026-08-18',
+    mealTime: '19:05',
+    mealType: '晚餐',
+    photos: [],
+    foodText: '番茄牛肉面',
+    note: null,
+  },
+  {
+    id: 'm4',
+    createdAt: '2026-07-29T12:30:00.000Z',
+    mealDate: '2026-07-29',
+    mealTime: '12:30',
+    mealType: '午餐',
+    photos: [samplePhoto('p4')],
+    foodText: '冷荞麦面',
+    note: null,
+  },
+];
+
+// 1. Month discovery & ordering
+const months = listReceiptMonths(meals);
+assert.deepEqual(months.map((m) => m.yearMonth), ['2026-08', '2026-07']);
+assert.equal(months[0].mealCount, 3);
+assert.equal(months[1].mealCount, 1);
+
+const emptyMonths = listReceiptMonths([], new Date(2026, 7, 18, 12));
+assert.equal(emptyMonths.length, 1);
+assert.equal(emptyMonths[0].yearMonth, '2026-08');
+assert.equal(emptyMonths[0].mealCount, 0);
+
+// 2. Monthly receipt aggregation, reverse chronological order & featured selection
+const augReceipt = buildMonthlyReceiptData(meals, '2026-08');
+assert.equal(augReceipt.title, '8月 · 私人餐单小票');
+assert.equal(augReceipt.recordId, '#202608');
+assert.equal(augReceipt.barcodeCode, 'ZHEYICAN-202608');
+assert.equal(augReceipt.dateRangeLabel, '08.05 – 08.18');
+assert.deepEqual(augReceipt.counts, { total: 3, breakfast: 1, lunch: 1, dinner: 1, snack: 0 });
+assert.deepEqual(augReceipt.lines.map((line) => line.mealId), ['m3', 'm2', 'm1']);
+assert.equal(augReceipt.featured?.mealId, 'm2', 'Default featured photo must be the latest meal with a photo');
+assert.equal(augReceipt.featured?.caption, '08.18 午餐 · 轻食，沙拉，甜品 · 靠窗晒太阳');
+
+const augNoPhoto = buildMonthlyReceiptData(meals, '2026-08', null);
+assert.equal(augNoPhoto.featured, null, 'Passing null must hide the featured photo section');
+
+const augExplicitPhoto = buildMonthlyReceiptData(meals, '2026-08', 'm1');
+assert.equal(augExplicitPhoto.featured?.mealId, 'm1');
+assert.equal(buildReceiptFilename('2026-08'), 'zheyican-receipt-2026-08.png');
+
+// 3. Deterministic barcode generator
+const barsA = generateBarcodeBars('ZHEYICAN-202608');
+const barsB = generateBarcodeBars('ZHEYICAN-202608');
+assert.deepEqual(barsA, barsB);
+assert.ok(barsA.length > 40, 'Barcode must have rich alternating bars');
+assert.ok(barsA.some((b) => b.dark) && barsA.some((b) => !b.dark));
+
+// 4. Polaroid formatting & filename
+assert.equal(formatPolaroidHeadline(meals[1], true), '08.18 · 午餐 13:16');
+assert.equal(formatPolaroidHeadline(meals[1], false), '08.18 · 午餐');
+assert.equal(formatPolaroidCaption(meals[1]), '轻食，沙拉，甜品 · 靠窗晒太阳');
+assert.equal(formatPolaroidCaption(meals[0]), '燕麦拿铁与牛角包');
+assert.equal(clampPolaroidPhotoIndex(meals[1], 5), 1);
+assert.equal(clampPolaroidPhotoIndex(meals[1], -2), 0);
+assert.equal(buildPolaroidFilename(meals[1], 0), 'zheyican-polaroid-2026-08-18-1316.png');
+assert.equal(buildPolaroidFilename(meals[1], 1), 'zheyican-polaroid-2026-08-18-1316-2.png');
+
+// 5. High-DPR Canvas scaling & iOS Safari canvas pixel safety
+assert.equal(computeExportDpr(420, 540), 3, 'Polaroid should render at 3x DPR');
+assert.equal(computeExportDpr(420, 2200), 3, 'Standard monthly receipt should render at 3x DPR');
+const veryLongDpr = computeExportDpr(420, 8000);
+assert.ok(veryLongDpr >= 2, 'Long monthly receipt should still render at >= 2x DPR');
+assert.ok(420 * veryLongDpr * 8000 * veryLongDpr <= 16_777_216, 'Canvas pixel area must stay within iOS Safari limits');
+
+// 6. UI contracts
+const appSource = readFileSync(resolve(process.cwd(), 'App.tsx'), 'utf8');
+const receiptModalSource = readFileSync(resolve(process.cwd(), 'export/MonthlyReceiptModal.tsx'), 'utf8');
+const polaroidModalSource = readFileSync(resolve(process.cwd(), 'export/PolaroidModal.tsx'), 'utf8');
+
+assert.ok(appSource.includes('navDotActive'), 'Bottom nav must include active indicator dot');
+assert.ok(appSource.includes('导出 →') && appSource.includes('导入 →'), 'Backup screen must show clickable arrow hints');
+assert.ok(appSource.includes('emptyTodayAction'), 'Today empty state must use rectangular border button');
+assert.ok(appSource.includes('searchIconRing') && appSource.includes('searchIconHandle'), 'History search bar must include magnifying glass icon');
+assert.ok(appSource.includes('月度小票'), 'History screen must expose Monthly Receipt trigger');
+assert.ok(appSource.includes('制成相纸'), 'Meal cards must expose Polaroid trigger');
+assert.ok(receiptModalSource.includes("WebkitTouchCallout: 'default'"), 'Receipt preview must support iOS Safari long-press save');
+assert.ok(polaroidModalSource.includes("WebkitTouchCallout: 'default'"), 'Polaroid preview must support iOS Safari long-press save');
+
+console.log('meal export and UI polish tests passed');
