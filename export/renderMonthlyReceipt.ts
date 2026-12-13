@@ -174,10 +174,6 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
   ctx.stroke();
   ctx.restore();
 
-  // Subtle top paper accent hairline
-  ctx.fillStyle = '#20211F';
-  ctx.fillRect(PAD_X, 0, 28, 2);
-
   // 1. Header
   let cursorY = 34;
   ctx.textBaseline = 'top';

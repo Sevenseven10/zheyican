@@ -1,5 +1,6 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import type { Meal } from '../domain/meal';
 import { isIosSafari, saveRenderedPng } from './canvasUtils';
 import { buildMonthlyReceiptData, buildReceiptFilename, listReceiptMonths } from './monthlyReceiptLogic';
@@ -14,6 +15,13 @@ type Props = {
 
 const PAPER = '#F3F2ED';
 const INK = '#20211F';
+const cssDimension = (value: string) => value as unknown as number;
+const webHeaderInset: ViewStyle = Platform.OS === 'web'
+  ? { paddingTop: cssDimension('max(60px, calc(14px + env(safe-area-inset-top)))') }
+  : {};
+const webFooterInset: ViewStyle = Platform.OS === 'web'
+  ? { paddingBottom: cssDimension('max(24px, calc(12px + env(safe-area-inset-bottom)))') }
+  : {};
 
 export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
   const monthOptions = useMemo(() => listReceiptMonths(meals), [meals]);
@@ -93,16 +101,17 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
     }
   };
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} animationType="fade" transparent={false} onRequestClose={onClose}>
-      <View style={styles.root}>
-        <View style={styles.header}>
-          <Pressable accessibilityRole="button" accessibilityLabel="关闭月度小票" hitSlop={12} onPress={onClose}>
-            <Text style={styles.headerAction}>关闭</Text>
-          </Pressable>
-          <Text style={styles.headerTitle}>月度小票</Text>
-          <View style={styles.headerSpacer} />
-        </View>
+    <View style={styles.root}>
+      <View style={[styles.header, webHeaderInset]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="关闭月度小票" hitSlop={12} onPress={onClose} style={styles.headerCloseButton}>
+          <Text style={styles.headerAction}>关闭</Text>
+        </Pressable>
+        <Text style={styles.headerTitle}>月度小票</Text>
+        <View style={styles.headerSpacer} />
+      </View>
 
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.monthBar}>
@@ -219,7 +228,7 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
           {statusMessage ? <Text style={styles.statusText}>{statusMessage}</Text> : null}
         </ScrollView>
 
-        <View style={styles.footer}>
+        <View style={[styles.footer, webFooterInset]}>
           <Pressable
             accessibilityRole="button"
             disabled={!rendered || rendering || saving || Platform.OS !== 'web'}
@@ -229,19 +238,18 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
             <Text style={styles.saveButtonText}>{saving ? '正在保存…' : '保存小票长图'}</Text>
           </Pressable>
         </View>
-      </View>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: PAPER },
+  root: { ...StyleSheet.absoluteFillObject, zIndex: 50, backgroundColor: PAPER },
   header: {
     width: '100%',
     maxWidth: 640,
     alignSelf: 'center',
     paddingTop: Platform.select({ ios: 56, default: 22 }),
-    paddingBottom: 14,
+    paddingBottom: 12,
     paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
@@ -249,9 +257,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: '#BDBEB7',
   },
+  headerCloseButton: { minWidth: 52, minHeight: 40, justifyContent: 'center', alignItems: 'flex-start' },
   headerAction: { color: '#555650', fontSize: 15 },
   headerTitle: { color: INK, fontSize: 16, fontWeight: '500', letterSpacing: 0.3 },
-  headerSpacer: { width: 32 },
+  headerSpacer: { width: 52 },
   scroll: { flex: 1 },
   scrollContent: {
     width: '100%',

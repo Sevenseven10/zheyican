@@ -123,6 +123,7 @@ assert.ok(420 * veryLongDpr * 8000 * veryLongDpr <= 16_777_216, 'Canvas pixel ar
 
 // 6. UI contracts
 const appSource = readFileSync(resolve(process.cwd(), 'App.tsx'), 'utf8');
+const receiptRendererSource = readFileSync(resolve(process.cwd(), 'export/renderMonthlyReceipt.ts'), 'utf8');
 const receiptModalSource = readFileSync(resolve(process.cwd(), 'export/MonthlyReceiptModal.tsx'), 'utf8');
 const polaroidModalSource = readFileSync(resolve(process.cwd(), 'export/PolaroidModal.tsx'), 'utf8');
 
@@ -132,7 +133,11 @@ assert.ok(appSource.includes('emptyTodayAction'), 'Today empty state must use re
 assert.ok(appSource.includes('searchIconRing') && appSource.includes('searchIconHandle'), 'History search bar must include magnifying glass icon');
 assert.ok(appSource.includes('月度小票'), 'History screen must expose Monthly Receipt trigger');
 assert.ok(appSource.includes('制成相纸'), 'Meal cards must expose Polaroid trigger');
+assert.ok(!receiptRendererSource.includes('fillRect(PAD_X, 0,'), 'Receipt must not render a stray black rectangle at the top-left edge');
 assert.ok(receiptModalSource.includes("WebkitTouchCallout: 'default'"), 'Receipt preview must support iOS Safari long-press save');
 assert.ok(polaroidModalSource.includes("WebkitTouchCallout: 'default'"), 'Polaroid preview must support iOS Safari long-press save');
+assert.ok(receiptModalSource.includes('env(safe-area-inset-top)') && receiptModalSource.includes('env(safe-area-inset-bottom)'), 'Receipt overlay must clear iOS PWA top status bar and bottom home indicator');
+assert.ok(polaroidModalSource.includes('env(safe-area-inset-top)') && polaroidModalSource.includes('env(safe-area-inset-bottom)'), 'Polaroid overlay must clear iOS PWA top status bar and bottom home indicator');
+assert.ok(!receiptModalSource.includes('<Modal') && !polaroidModalSource.includes('<Modal'), 'Export overlays must render in-tree instead of RNW Modal portal so iOS share return never locks back navigation');
 
 console.log('meal export and UI polish tests passed');
