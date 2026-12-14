@@ -1,3 +1,5 @@
+import { appConfig } from '../config/appConfig';
+import type { AppConfig } from '../config/appConfig';
 import type { Meal, MealType, PhotoComposition } from '../domain/meal';
 
 export type ReceiptMonthOption = {
@@ -34,6 +36,13 @@ export type ReceiptMealCounts = {
   snack: number;
 };
 
+export type ReceiptCategorySummary = {
+  id: string;
+  label: string;
+  en: string;
+  count: number;
+};
+
 export type MonthlyReceiptData = {
   yearMonth: string;
   year: number;
@@ -43,6 +52,7 @@ export type MonthlyReceiptData = {
   barcodeCode: string;
   dateRangeLabel: string;
   counts: ReceiptMealCounts;
+  categorySummary: ReceiptCategorySummary[];
   lines: ReceiptMealLine[];
   featuredCandidates: ReceiptFeaturedCandidate[];
   featured: ReceiptFeaturedCandidate | null;
@@ -111,6 +121,7 @@ export function buildMonthlyReceiptData(
   meals: Meal[],
   yearMonth: string,
   selectedFeaturedMealId?: string | null,
+  config: AppConfig = appConfig,
 ): MonthlyReceiptData {
   const { year, month } = parseYearMonth(yearMonth);
   const ymCompact = `${year}${pad2(month)}`;
@@ -127,20 +138,29 @@ export function buildMonthlyReceiptData(
       return b.createdAt.localeCompare(a.createdAt);
     });
 
+  const countsByLabel = new Map<string, number>();
+  for (const meal of monthMeals) {
+    countsByLabel.set(meal.mealType, (countsByLabel.get(meal.mealType) ?? 0) + 1);
+  }
+
   const counts: ReceiptMealCounts = {
     total: monthMeals.length,
-    breakfast: 0,
-    lunch: 0,
-    dinner: 0,
-    snack: 0,
+    breakfast: countsByLabel.get('早餐') ?? 0,
+    lunch: countsByLabel.get('午餐') ?? 0,
+    dinner: countsByLabel.get('晚餐') ?? 0,
+    snack: countsByLabel.get('加餐') ?? 0,
   };
 
-  for (const meal of monthMeals) {
-    if (meal.mealType === '早餐') counts.breakfast += 1;
-    else if (meal.mealType === '午餐') counts.lunch += 1;
-    else if (meal.mealType === '晚餐') counts.dinner += 1;
-    else counts.snack += 1;
-  }
+  const categorySummary: ReceiptCategorySummary[] = config.categories
+    .map((category) => ({
+      id: category.id,
+      label: category.label,
+      en: category.en,
+      count: countsByLabel.get(category.label) ?? 0,
+      alwaysShow: category.alwaysShowInReceipt,
+    }))
+    .filter((item) => item.alwaysShow || item.count > 0)
+    .map(({ id, label, en, count }) => ({ id, label, en, count }));
 
   let dateRangeLabel = '--.-- – --.--';
   if (monthMeals.length > 0) {
@@ -188,19 +208,31 @@ export function buildMonthlyReceiptData(
     yearMonth: `${year}-${pad2(month)}`,
     year,
     month,
-    title: `${month}月 · 私人餐单小票`,
+    title: `${month}月 · ${config.receipt.titleSuffix}`,
     recordId: `#${ymCompact}`,
-    barcodeCode: `ZHEYICAN-${ymCompact}`,
+    barcodeCode: `${config.receipt.barcodePrefix}-${ymCompact}`,
     dateRangeLabel,
     counts,
+    categorySummary,
     lines,
     featuredCandidates,
     featured,
   };
 }
 
-export function buildReceiptFilename(yearMonth: string): string {
-  return `zheyican-receipt-${yearMonth}.png`;
+export function buildReceiptFilename(yearMonth: string, config: AppConfig = appConfig): string {
+  return `${config.storageNamespace}-receipt-${yearMonth}.png`;
+}
+
+const MAX_SAFE_CANVAS_PIXELS = 15_000_000;
+
+export function computeExportDpr(logicalWidth: number, logicalHeight: number): number {
+  const area = Math.max(1, logicalWidth * logicalHeight);
+  const maxAllowed = Math.sqrt(MAX_SAFE_CANVAS_PIXELS / area);
+  const target = Math.min(3, Math.floor(maxAllowed * 10) / 10);
+  if (target >= 3) return 3;
+  if (target >= 2) return 2;
+  return Math.max(1.5, target);
 }
 
 /**

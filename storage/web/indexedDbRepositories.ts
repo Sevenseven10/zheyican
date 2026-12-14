@@ -1,3 +1,4 @@
+import { appConfig } from '../../config/appConfig';
 import type { Meal, PhotoComposition } from '../../domain/meal';
 import { normalizePhoto } from '../../photoLayout';
 import type { MealRepository, PhotoRepository, TemporaryPhoto } from '../contracts';
@@ -5,12 +6,12 @@ import { scheduleLegacyVerificationCleanup } from './legacyVerificationCleanup';
 import type { LegacyVerificationCleanupReport } from './legacyVerificationCleanup';
 import type { BackupSource, RestoreCounts } from './backup';
 
-export const WEB_DATABASE_NAME = 'zheyican-web-storage';
+export const WEB_DATABASE_NAME = `${appConfig.storageNamespace}-web-storage`;
 export const WEB_DATABASE_VERSION = 2;
 export const WEB_VERIFICATION_DATABASE_PREFIX = `${WEB_DATABASE_NAME}-verification-`;
 export const MEALS_STORE_NAME = 'meals';
 export const PHOTOS_STORE_NAME = 'photos';
-export const WEB_PHOTO_REFERENCE_PREFIX = 'zheyican-photo:';
+export const WEB_PHOTO_REFERENCE_PREFIX = `${appConfig.storageNamespace}-photo:`;
 
 export type StoredWebPhoto = {
   photoId: string;

@@ -1,6 +1,7 @@
 import type { PhotoComposition } from '../domain/meal';
 import { getComposedImageLayout, hasIntrinsicDimensions, normalizePhoto, normalizeRotation } from '../photoLayout';
 import { photoRepository } from '../storage';
+export { computeExportDpr } from './monthlyReceiptLogic';
 
 export const PAPER_BG = '#F5F4EE';
 export const INK_PRIMARY = '#20211F';
@@ -9,17 +10,6 @@ export const INK_MUTED = '#8A8B85';
 export const HAIRLINE_COLOR = '#C6C6BE';
 export const SANS_FONT_STACK = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif';
 export const MONO_FONT_STACK = 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace';
-
-const MAX_SAFE_CANVAS_PIXELS = 15_000_000;
-
-export function computeExportDpr(logicalWidth: number, logicalHeight: number): number {
-  const area = Math.max(1, logicalWidth * logicalHeight);
-  const maxAllowed = Math.sqrt(MAX_SAFE_CANVAS_PIXELS / area);
-  const target = Math.min(3, Math.floor(maxAllowed * 10) / 10);
-  if (target >= 3) return 3;
-  if (target >= 2) return 2;
-  return Math.max(1.5, target);
-}
 
 export function isIosSafari(): boolean {
   if (typeof navigator === 'undefined') return false;

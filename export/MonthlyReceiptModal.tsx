@@ -1,6 +1,7 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ViewStyle } from 'react-native';
+import { appConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { isIosSafari, saveRenderedPng } from './canvasUtils';
 import { buildMonthlyReceiptData, buildReceiptFilename, listReceiptMonths } from './monthlyReceiptLogic';
@@ -109,7 +110,7 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="关闭月度小票" hitSlop={12} onPress={onClose} style={styles.headerCloseButton}>
           <Text style={styles.headerAction}>关闭</Text>
         </Pressable>
-        <Text style={styles.headerTitle}>月度小票</Text>
+        <Text style={styles.headerTitle}>{appConfig.receipt.modalTitle}</Text>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -127,7 +128,7 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
             </Pressable>
             <View style={styles.monthCenter}>
               <Text style={styles.monthLabel}>{receiptData.year}年 {receiptData.month}月</Text>
-              <Text style={styles.monthSubLabel}>{receiptData.counts.total} 餐记录</Text>
+              <Text style={styles.monthSubLabel}>{receiptData.counts.total} {appConfig.unitName}记录</Text>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -235,7 +236,7 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
             onPress={() => void handleSave()}
             style={[styles.saveButton, (!rendered || rendering || saving || Platform.OS !== 'web') && styles.saveButtonDisabled]}
           >
-            <Text style={styles.saveButtonText}>{saving ? '正在保存…' : '保存小票长图'}</Text>
+            <Text style={styles.saveButtonText}>{saving ? '正在保存…' : appConfig.receipt.saveButton}</Text>
           </Pressable>
         </View>
     </View>

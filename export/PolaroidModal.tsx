@@ -1,6 +1,7 @@
 import { createElement, useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ViewStyle } from 'react-native';
+import { appConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { isIosSafari, saveRenderedPng } from './canvasUtils';
 import { buildPolaroidFilename, clampPolaroidPhotoIndex } from './polaroidLogic';
@@ -92,7 +93,7 @@ export function PolaroidModal({ meal, onClose }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel="关闭制成相纸" hitSlop={12} onPress={onClose} style={styles.headerCloseButton}>
           <Text style={styles.headerAction}>关闭</Text>
         </Pressable>
-        <Text style={styles.headerTitle}>制成相纸</Text>
+        <Text style={styles.headerTitle}>{appConfig.polaroid.modalTitle}</Text>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -188,7 +189,7 @@ export function PolaroidModal({ meal, onClose }: Props) {
             onPress={() => void handleSave()}
             style={[styles.saveButton, (!rendered || rendering || saving || Platform.OS !== 'web') && styles.saveButtonDisabled]}
           >
-            <Text style={styles.saveButtonText}>{saving ? '正在保存…' : '保存相纸'}</Text>
+            <Text style={styles.saveButtonText}>{saving ? '正在保存…' : appConfig.polaroid.saveButton}</Text>
           </Pressable>
         </View>
     </View>

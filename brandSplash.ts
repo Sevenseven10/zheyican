@@ -1,5 +1,7 @@
-export const BRAND_TITLE = '这一餐';
-export const BRAND_SUBTITLE = '记住这一餐，也记住这一天。';
+import { appConfig } from './config/appConfig';
+
+export const BRAND_TITLE = appConfig.appName;
+export const BRAND_SUBTITLE = appConfig.splashSubtitle;
 export const SPLASH_MINIMUM_MS = 1200;
 export const SPLASH_FADE_MS = 320;
 

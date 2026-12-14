@@ -1,3 +1,5 @@
+import { appConfig } from '../config/appConfig';
+import type { AppConfig } from '../config/appConfig';
 import {
   canvasToPngBlob,
   computeExportDpr,
@@ -61,7 +63,10 @@ function drawReceiptPaperPath(ctx: CanvasRenderingContext2D, width: number, body
   ctx.closePath();
 }
 
-export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Promise<RenderedImageResult> {
+export async function renderMonthlyReceiptToImage(
+  data: MonthlyReceiptData,
+  config: AppConfig = appConfig,
+): Promise<RenderedImageResult> {
   if (typeof document === 'undefined') {
     throw new Error('当前环境不支持生成小票图片。');
   }
@@ -100,7 +105,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
   mctx.font = `400 12px ${SANS_FONT_STACK}`;
   const quoteLines = wrapCanvasText(
     mctx,
-    '过一段时间再往前翻，记住的不只是那顿饭，还有当时的那一天。',
+    config.receipt.quote,
     CONTENT_WIDTH - 12,
   );
 
@@ -136,7 +141,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
   // Summary block
   y += 1; // top dashed rule
   y += 18;
-  const summaryRows = data.counts.snack > 0 ? 5 : 4;
+  const summaryRows = 1 + data.categorySummary.length;
   y += summaryRows * 24 + 6;
   y += 10;
   y += 1; // bottom dashed rule
@@ -181,7 +186,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
 
   ctx.fillStyle = INK_SECONDARY;
   ctx.font = `400 11.5px ${SANS_FONT_STACK}`;
-  ctx.fillText('这一餐', PAD_X, cursorY);
+  ctx.fillText(config.appName, PAD_X, cursorY);
   cursorY += 18;
 
   ctx.fillStyle = INK_PRIMARY;
@@ -191,9 +196,9 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
 
   ctx.fillStyle = INK_SECONDARY;
   ctx.font = `400 10.5px ${MONO_FONT_STACK}`;
-  ctx.fillText(`STORE: 这一餐 | RECORD ID: ${data.recordId}`, PAD_X, cursorY);
+  ctx.fillText(`STORE: ${config.receipt.storeName} | RECORD ID: ${data.recordId}`, PAD_X, cursorY);
   cursorY += 18;
-  ctx.fillText(`DATE: ${data.dateRangeLabel} | TOTAL: ${data.counts.total} MEALS`, PAD_X, cursorY);
+  ctx.fillText(`DATE: ${data.dateRangeLabel} | TOTAL: ${data.counts.total} ${config.unitEn}`, PAD_X, cursorY);
   cursorY += 18 + 14;
 
   drawDashedRule(ctx, cursorY);
@@ -204,7 +209,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
     cursorY += 18;
     ctx.fillStyle = INK_SECONDARY;
     ctx.font = `500 11.5px ${SANS_FONT_STACK}`;
-    ctx.fillText('★ 本月精选', PAD_X, cursorY);
+    ctx.fillText(config.receipt.featuredTitle, PAD_X, cursorY);
     cursorY += 20;
 
     drawComposedPhotoToCanvas(ctx, featuredImage, data.featured.photo, PAD_X, cursorY, CONTENT_WIDTH, PHOTO_HEIGHT, { warmFilm: false });
@@ -230,7 +235,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
     ctx.fillStyle = INK_MUTED;
     ctx.font = `400 13px ${SANS_FONT_STACK}`;
     ctx.textAlign = 'center';
-    ctx.fillText('本月还没有留下用餐记录', RECEIPT_WIDTH / 2, cursorY + 8);
+    ctx.fillText(config.receipt.emptyMonthCopy, RECEIPT_WIDTH / 2, cursorY + 8);
     ctx.textAlign = 'left';
     cursorY += 42;
   } else {
@@ -260,14 +265,12 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
   cursorY += 19;
 
   const summaryItems: Array<{ label: string; value: string; bold?: boolean }> = [
-    { label: '总计餐数 / TOTAL', value: `${data.counts.total} 餐`, bold: true },
-    { label: '早餐 / BREAKFAST', value: `${data.counts.breakfast} 餐` },
-    { label: '午餐 / LUNCH', value: `${data.counts.lunch} 餐` },
-    { label: '晚餐 / DINNER', value: `${data.counts.dinner} 餐` },
+    { label: config.receipt.totalLabel, value: `${data.counts.total} ${config.unitName}`, bold: true },
+    ...data.categorySummary.map((category) => ({
+      label: `${category.label} / ${category.en}`,
+      value: `${category.count} ${config.unitName}`,
+    })),
   ];
-  if (data.counts.snack > 0) {
-    summaryItems.push({ label: '加餐 / SNACK', value: `${data.counts.snack} 餐` });
-  }
 
   for (const item of summaryItems) {
     ctx.textAlign = 'left';
@@ -324,7 +327,7 @@ export async function renderMonthlyReceiptToImage(data: MonthlyReceiptData): Pro
   ctx.textAlign = 'right';
   ctx.fillStyle = INK_MUTED;
   ctx.font = `400 11px ${SANS_FONT_STACK}`;
-  ctx.fillText('这一餐 · 认真吃好每一顿饭', RECEIPT_WIDTH - PAD_X, cursorY);
+  ctx.fillText(config.receipt.signature, RECEIPT_WIDTH - PAD_X, cursorY);
 
   const blob = await canvasToPngBlob(canvas);
   const dataUrl = canvas.toDataURL('image/png');

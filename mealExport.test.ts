@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { appConfig } from './config/appConfig';
 import type { Meal } from './domain/meal';
 import {
   buildMonthlyReceiptData,
   buildReceiptFilename,
+  computeExportDpr,
   generateBarcodeBars,
   listReceiptMonths,
 } from './export/monthlyReceiptLogic';
@@ -14,7 +16,8 @@ import {
   formatPolaroidCaption,
   formatPolaroidHeadline,
 } from './export/polaroidLogic';
-import { computeExportDpr } from './export/canvasUtils';
+import { LAST_EXPORT_STORAGE_KEY } from './storage/lastExportRecord';
+import { WEB_DATABASE_NAME, WEB_PHOTO_REFERENCE_PREFIX } from './storage/web/indexedDbRepositories';
 
 const samplePhoto = (id: string) => ({
   uri: `zheyican-photo:${id}`,
@@ -121,18 +124,50 @@ const veryLongDpr = computeExportDpr(420, 8000);
 assert.ok(veryLongDpr >= 2, 'Long monthly receipt should still render at >= 2x DPR');
 assert.ok(420 * veryLongDpr * 8000 * veryLongDpr <= 16_777_216, 'Canvas pixel area must stay within iOS Safari limits');
 
-// 6. UI contracts
+// 6. appConfig dynamic theming & storage compatibility
+assert.equal(appConfig.storageNamespace, 'zheyican');
+assert.equal(WEB_DATABASE_NAME, 'zheyican-web-storage', 'Default IndexedDB name must remain compatible with existing data');
+assert.equal(WEB_PHOTO_REFERENCE_PREFIX, 'zheyican-photo:', 'Default photo URI prefix must remain compatible with existing data');
+assert.equal(LAST_EXPORT_STORAGE_KEY, 'zheyican:last-export-at', 'Default last-export key must remain compatible with existing data');
+assert.deepEqual(
+  augReceipt.categorySummary.map((item) => `${item.id}:${item.count}`),
+  ['breakfast:1', 'lunch:1', 'dinner:1'],
+  'Default receipt summary must reflect configured categories (hiding 0-count optional snack)',
+);
+
+const customTheme = {
+  ...appConfig,
+  storageNamespace: 'zheyibei',
+  appName: '这一杯',
+  unitName: '杯',
+  unitEn: 'CUPS',
+  receipt: {
+    ...appConfig.receipt,
+    titleSuffix: '私人饮品小票',
+    storeName: '这一杯',
+    barcodePrefix: 'ZHEYIBEI',
+  },
+};
+const customReceipt = buildMonthlyReceiptData(meals, '2026-08', undefined, customTheme);
+assert.equal(customReceipt.title, '8月 · 私人饮品小票');
+assert.equal(customReceipt.barcodeCode, 'ZHEYIBEI-202608');
+assert.equal(buildReceiptFilename('2026-08', customTheme), 'zheyibei-receipt-2026-08.png');
+assert.equal(buildPolaroidFilename(meals[1], 0, customTheme), 'zheyibei-polaroid-2026-08-18-1316.png');
+
+// 7. UI contracts
 const appSource = readFileSync(resolve(process.cwd(), 'App.tsx'), 'utf8');
 const receiptRendererSource = readFileSync(resolve(process.cwd(), 'export/renderMonthlyReceipt.ts'), 'utf8');
 const receiptModalSource = readFileSync(resolve(process.cwd(), 'export/MonthlyReceiptModal.tsx'), 'utf8');
 const polaroidModalSource = readFileSync(resolve(process.cwd(), 'export/PolaroidModal.tsx'), 'utf8');
 
+assert.ok(appSource.includes("from './config/appConfig'"), 'App.tsx must read theme copy and categories from appConfig');
+assert.ok(appSource.includes('appConfig.categories.map'), 'Editor must render categories dynamically from appConfig');
 assert.ok(appSource.includes('navDotActive'), 'Bottom nav must include active indicator dot');
-assert.ok(appSource.includes('导出 →') && appSource.includes('导入 →'), 'Backup screen must show clickable arrow hints');
-assert.ok(appSource.includes('MEAL MEMORY · V1.0'), 'Splash screen should show V1.0 version mark');
+assert.ok(appSource.includes('appConfig.copy.backup.exportArrow') && appSource.includes('appConfig.copy.backup.restoreArrow'), 'Backup screen must show clickable arrow hints from appConfig');
+assert.ok(appSource.includes('appConfig.splashIndex'), 'Splash screen must read version mark from appConfig');
 assert.ok(appSource.includes('searchIconRing') && appSource.includes('searchIconHandle'), 'History search bar must include magnifying glass icon');
-assert.ok(appSource.includes('月度小票'), 'History screen must expose Monthly Receipt trigger');
-assert.ok(appSource.includes('制成相纸'), 'Meal cards must expose Polaroid trigger');
+assert.ok(appSource.includes('appConfig.copy.history.receiptEntry'), 'History screen must expose Monthly Receipt trigger from appConfig');
+assert.ok(appSource.includes('appConfig.copy.history.polaroidEntry'), 'Meal cards must expose Polaroid trigger from appConfig');
 assert.ok(!receiptRendererSource.includes('fillRect(PAD_X, 0,'), 'Receipt must not render a stray black rectangle at the top-left edge');
 assert.ok(receiptModalSource.includes("WebkitTouchCallout: 'default'"), 'Receipt preview must support iOS Safari long-press save');
 assert.ok(polaroidModalSource.includes("WebkitTouchCallout: 'default'"), 'Polaroid preview must support iOS Safari long-press save');
@@ -140,4 +175,4 @@ assert.ok(receiptModalSource.includes('env(safe-area-inset-top)') && receiptModa
 assert.ok(polaroidModalSource.includes('env(safe-area-inset-top)') && polaroidModalSource.includes('env(safe-area-inset-bottom)'), 'Polaroid overlay must clear iOS PWA top status bar and bottom home indicator');
 assert.ok(!receiptModalSource.includes('<Modal') && !polaroidModalSource.includes('<Modal'), 'Export overlays must render in-tree instead of RNW Modal portal so iOS share return never locks back navigation');
 
-console.log('meal export and UI polish tests passed');
+console.log('meal export, appConfig theming and UI polish tests passed');

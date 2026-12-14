@@ -1,3 +1,5 @@
+import { appConfig } from '../config/appConfig';
+import type { AppConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { formatMealContent, formatShortDate } from './monthlyReceiptLogic';
 
@@ -24,8 +26,12 @@ export function clampPolaroidPhotoIndex(meal: Pick<Meal, 'photos'>, index: numbe
   return Math.max(0, Math.min(meal.photos.length - 1, Math.floor(index)));
 }
 
-export function buildPolaroidFilename(meal: Pick<Meal, 'mealDate' | 'mealTime'>, photoIndex: number): string {
+export function buildPolaroidFilename(
+  meal: Pick<Meal, 'mealDate' | 'mealTime'>,
+  photoIndex: number,
+  config: AppConfig = appConfig,
+): string {
   const safeTime = meal.mealTime.replace(/[^0-9]/g, '') || '0000';
   const suffix = photoIndex > 0 ? `-${photoIndex + 1}` : '';
-  return `zheyican-polaroid-${meal.mealDate}-${safeTime}${suffix}.png`;
+  return `${config.storageNamespace}-polaroid-${meal.mealDate}-${safeTime}${suffix}.png`;
 }

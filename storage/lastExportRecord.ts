@@ -1,4 +1,6 @@
-export const LAST_EXPORT_STORAGE_KEY = 'zheyican:last-export-at';
+import { appConfig } from '../config/appConfig';
+
+export const LAST_EXPORT_STORAGE_KEY = `${appConfig.storageNamespace}:last-export-at`;
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 

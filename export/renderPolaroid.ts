@@ -1,3 +1,5 @@
+import { appConfig } from '../config/appConfig';
+import type { AppConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import {
   canvasToPngBlob,
@@ -27,6 +29,7 @@ const PHOTO_SIZE = POLAROID_WIDTH - BORDER_SIDE * 2; // 372 x 372 (1:1 classic p
 export async function renderPolaroidToImage(
   meal: Meal,
   options: PolaroidOptions,
+  config: AppConfig = appConfig,
 ): Promise<RenderedImageResult> {
   if (typeof document === 'undefined') {
     throw new Error('当前环境不支持生成拍立得相纸。');
@@ -100,7 +103,7 @@ export async function renderPolaroidToImage(
   ctx.textAlign = 'right';
   ctx.fillStyle = INK_MUTED;
   ctx.font = `400 11px ${SANS_FONT_STACK}`;
-  ctx.fillText('这一餐', POLAROID_WIDTH - BORDER_SIDE - 2, POLAROID_HEIGHT - 28);
+  ctx.fillText(config.polaroid.signature, POLAROID_WIDTH - BORDER_SIDE - 2, POLAROID_HEIGHT - 28);
 
   const blob = await canvasToPngBlob(canvas);
   const dataUrl = canvas.toDataURL('image/png');
