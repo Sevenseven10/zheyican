@@ -17,7 +17,7 @@ const PAPER = '#F3F2ED';
 const INK = '#20211F';
 const cssDimension = (value: string) => value as unknown as number;
 const webHeaderInset: ViewStyle = Platform.OS === 'web'
-  ? { paddingTop: cssDimension('max(60px, calc(14px + env(safe-area-inset-top)))') }
+  ? { paddingTop: cssDimension('max(74px, calc(22px + env(safe-area-inset-top)))') }
   : {};
 const webFooterInset: ViewStyle = Platform.OS === 'web'
   ? { paddingBottom: cssDimension('max(24px, calc(12px + env(safe-area-inset-bottom)))') }

@@ -10,8 +10,8 @@ assert.match(html, /-webkit-text-size-adjust:\s*100%/, 'Safari text autosizing m
 assert.match(html, /#root \[dir="auto"\]\s*\{\s*line-height:\s*1\.2;/s, 'implicit Web text line boxes must map to the compact iOS system metric');
 assert.match(html, /font-family:\s*-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif/, 'Web must use the local iOS Chinese system font stack');
 
-assert.match(webLayout, /paddingTop: cssDimension\('max\(70px, env\(safe-area-inset-top\)\)'\)/, 'Today, History, and data pages must recover the Native iOS 70px top rhythm');
-assert.match(webLayout, /paddingTop: cssDimension\('max\(63px, env\(safe-area-inset-top\)\)'\)/, 'Add and Edit must recover the Native iOS 63px top rhythm');
+assert.match(webLayout, /paddingTop: cssDimension\('max\(88px, calc\(env\(safe-area-inset-top\) \+ 32px\)\)'\)/, 'Today, History, and data pages must clear the iOS 26 status-bar blur band');
+assert.match(webLayout, /paddingTop: cssDimension\('max\(76px, calc\(env\(safe-area-inset-top\) \+ 24px\)\)'\)/, 'Add and Edit must clear the iOS 26 status-bar blur band');
 assert.match(webLayout, /paddingBottom: cssDimension\('max\(24px, env\(safe-area-inset-bottom\)\)'\)/, 'bottom navigation must retain the Native 24px inset while respecting a larger Web safe area');
 assert.match(webLayout, /height: cssDimension\('max\(84px, calc\(50px \+ env\(safe-area-inset-bottom\)\)\)'\)/, 'bottom navigation must recover the Native 84px visual height');
 assert.match(webLayout, /addSave: \{\}/, 'Web Add/Edit must not invent auto spacing absent from Native');
