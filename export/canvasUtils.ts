@@ -8,7 +8,8 @@ export const INK_PRIMARY = '#20211F';
 export const INK_SECONDARY = '#5C5D57';
 export const INK_MUTED = '#8A8B85';
 export const HAIRLINE_COLOR = '#C6C6BE';
-export const SANS_FONT_STACK = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif';
+export const SANS_FONT_STACK = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei Light", "Microsoft YaHei", sans-serif';
+export const SERIF_FONT_STACK = '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif';
 export const MONO_FONT_STACK = 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace';
 
 export function isIosSafari(): boolean {
@@ -99,21 +100,21 @@ export function drawComposedPhotoToCanvas(
   ctx.restore();
 
   if (options?.warmFilm) {
-    // Subtle iOS-Safari-safe warm low-contrast film toning (works without ctx.filter)
+    // Subtle iOS-Safari-safe warm film toning + gentle lifted-blacks fade
     ctx.save();
-    // 1) Gentle warm paper tint
+    // 1) Gentle warm paper cast
     ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = 'rgba(255, 241, 219, 0.16)';
+    ctx.fillStyle = 'rgba(255, 240, 214, 0.17)';
     ctx.fillRect(frameX, frameY, frameWidth, frameHeight);
 
-    // 2) Lift deep shadows slightly for soft film contrast
+    // 2) Lift pure blacks into soft warm film gray (matte print development fade)
     ctx.globalCompositeOperation = 'screen';
-    ctx.fillStyle = 'rgba(44, 34, 24, 0.11)';
+    ctx.fillStyle = 'rgba(54, 47, 39, 0.16)';
     ctx.fillRect(frameX, frameY, frameWidth, frameHeight);
 
     // 3) Subtle warm golden haze
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = 'rgba(246, 220, 180, 0.07)';
+    ctx.fillStyle = 'rgba(246, 216, 172, 0.08)';
     ctx.fillRect(frameX, frameY, frameWidth, frameHeight);
     ctx.restore();
   }

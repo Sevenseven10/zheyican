@@ -8,7 +8,7 @@ const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
 
 assert.match(html, /-webkit-text-size-adjust:\s*100%/, 'Safari text autosizing must not change Native typography tokens');
 assert.match(html, /#root \[dir="auto"\]\s*\{\s*line-height:\s*1\.2;/s, 'implicit Web text line boxes must map to the compact iOS system metric');
-assert.match(html, /font-family:\s*-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif/, 'Web must use the local iOS Chinese system font stack');
+assert.match(html, /font-family:\s*-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei Light", "Microsoft YaHei", sans-serif/, 'Web must use the local Chinese system font stack with Light weight support');
 
 assert.match(webLayout, /paddingTop: cssDimension\('max\(88px, calc\(env\(safe-area-inset-top\) \+ 32px\)\)'\)/, 'Today, History, and data pages must clear the iOS 26 status-bar blur band');
 assert.match(webLayout, /paddingTop: cssDimension\('max\(76px, calc\(env\(safe-area-inset-top\) \+ 24px\)\)'\)/, 'Add and Edit must clear the iOS 26 status-bar blur band');

@@ -4,12 +4,13 @@ import type { ViewStyle } from 'react-native';
 import { appConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { isIosSafari, saveRenderedPng } from './canvasUtils';
-import { buildPolaroidFilename, clampPolaroidPhotoIndex } from './polaroidLogic';
+import { buildPolaroidFilename, clampPolaroidPhotoIndex, computeMealSerialNumber } from './polaroidLogic';
 import { renderPolaroidToImage } from './renderPolaroid';
 import type { RenderedImageResult } from './renderMonthlyReceipt';
 
 type Props = {
   meal: Meal | null;
+  meals?: Meal[];
   onClose: () => void;
 };
 
@@ -23,9 +24,9 @@ const webFooterInset: ViewStyle = Platform.OS === 'web'
   ? { paddingBottom: cssDimension('max(24px, calc(12px + env(safe-area-inset-bottom)))') }
   : {};
 
-export function PolaroidModal({ meal, onClose }: Props) {
+export function PolaroidModal({ meal, meals = [], onClose }: Props) {
   const [photoIndex, setPhotoIndex] = useState(0);
-  const [showTime, setShowTime] = useState(true);
+  const [showTime, setShowTime] = useState(false);
   const [warmFilm, setWarmFilm] = useState(false);
   const [rendered, setRendered] = useState<RenderedImageResult | null>(null);
   const [rendering, setRendering] = useState(false);
@@ -35,7 +36,7 @@ export function PolaroidModal({ meal, onClose }: Props) {
   useEffect(() => {
     if (!meal) return;
     setPhotoIndex(0);
-    setShowTime(true);
+    setShowTime(false);
     setWarmFilm(false);
     setStatusMessage('');
   }, [meal?.id]);
@@ -46,7 +47,8 @@ export function PolaroidModal({ meal, onClose }: Props) {
     setRendering(true);
     setStatusMessage('');
     const safeIndex = clampPolaroidPhotoIndex(meal, photoIndex);
-    void renderPolaroidToImage(meal, { photoIndex: safeIndex, showTime, warmFilm })
+    const serialNumber = computeMealSerialNumber(meals, meal.id);
+    void renderPolaroidToImage(meal, { photoIndex: safeIndex, showTime, warmFilm, serialNumber })
       .then((result) => {
         if (!cancelled) setRendered(result);
       })
@@ -113,6 +115,8 @@ export function PolaroidModal({ meal, onClose }: Props) {
                   height: 'auto',
                   display: 'block',
                   margin: '0 auto',
+                  borderRadius: 2,
+                  boxShadow: '0 1px 2px rgba(24, 25, 22, 0.18), 3px 8px 16px rgba(24, 25, 22, 0.14), 8px 22px 42px rgba(24, 25, 22, 0.13)',
                   WebkitTouchCallout: 'default',
                   userSelect: 'none',
                 },
@@ -213,7 +217,7 @@ const styles = StyleSheet.create({
   },
   headerCloseButton: { minWidth: 52, minHeight: 40, justifyContent: 'center', alignItems: 'flex-start' },
   headerAction: { color: '#555650', fontSize: 15 },
-  headerTitle: { color: INK, fontSize: 16, fontWeight: '500', letterSpacing: 0.3 },
+  headerTitle: { color: INK, fontSize: 16, fontWeight: '400', letterSpacing: 0.3 },
   headerSpacer: { width: 52 },
   scroll: { flex: 1 },
   scrollContent: {
@@ -222,14 +226,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     paddingTop: 14,
-    paddingBottom: 20,
+    paddingBottom: 44,
   },
   previewFrame: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    backgroundColor: '#E9E8E1',
-    borderRadius: 4,
-    minHeight: 200,
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+    backgroundColor: '#E2DED6',
+    borderRadius: 6,
+    minHeight: 220,
     justifyContent: 'center',
   },
   previewPlaceholder: { color: '#666762', fontSize: 13.5, textAlign: 'center', paddingVertical: 56 },
@@ -270,7 +274,7 @@ const styles = StyleSheet.create({
     padding: 2,
     justifyContent: 'center',
   },
-  switchTrackOn: { backgroundColor: INK },
+  switchTrackOn: { backgroundColor: '#57544D' },
   switchThumb: {
     width: 18,
     height: 18,

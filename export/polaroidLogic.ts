@@ -7,6 +7,7 @@ export type PolaroidOptions = {
   photoIndex: number;
   showTime: boolean;
   warmFilm: boolean;
+  serialNumber?: number;
 };
 
 export function formatPolaroidHeadline(meal: Pick<Meal, 'mealDate' | 'mealType' | 'mealTime'>, showTime: boolean): string {
@@ -24,6 +25,134 @@ export function formatPolaroidCaption(meal: Pick<Meal, 'foodText' | 'note'>): st
 export function clampPolaroidPhotoIndex(meal: Pick<Meal, 'photos'>, index: number): number {
   if (!meal.photos.length) return 0;
   return Math.max(0, Math.min(meal.photos.length - 1, Math.floor(index)));
+}
+
+export type PolaroidEditorialMeta = {
+  categoryTag: string;
+  mealTypeLabel: string;
+  foodTitle: string;
+  noteText: string;
+  badgeText: string;
+  brandSignature: string;
+  serialLabel: string;
+};
+
+export function formatPolaroidFullDate(mealDate: string): string {
+  const parts = mealDate.split('-');
+  if (parts.length !== 3) return mealDate;
+  return `${parts[0]}.${parts[1]}.${parts[2]}`;
+}
+
+export function computeMealSerialNumber(
+  meals: ReadonlyArray<Pick<Meal, 'id' | 'mealDate' | 'mealTime' | 'createdAt'>>,
+  targetMealId: string,
+): number {
+  if (!meals.length) return 1;
+  const sorted = meals.slice().sort((a, b) => {
+    const dateCmp = a.mealDate.localeCompare(b.mealDate);
+    if (dateCmp !== 0) return dateCmp;
+    const timeCmp = a.mealTime.localeCompare(b.mealTime);
+    if (timeCmp !== 0) return timeCmp;
+    const createdCmp = a.createdAt.localeCompare(b.createdAt);
+    if (createdCmp !== 0) return createdCmp;
+    return a.id.localeCompare(b.id);
+  });
+  const index = sorted.findIndex((item) => item.id === targetMealId);
+  return index >= 0 ? index + 1 : sorted.length;
+}
+
+export function formatMealSerialLabel(serialNumber: number): string {
+  const safe = Number.isFinite(serialNumber) && serialNumber >= 1 ? Math.floor(serialNumber) : 1;
+  return `NO. ${String(safe).padStart(3, '0')}`;
+}
+
+export function formatPolaroidEditorialMeta(
+  meal: Pick<Meal, 'mealDate' | 'mealTime' | 'mealType' | 'foodText' | 'note'>,
+  showTime: boolean,
+  config: AppConfig = appConfig,
+  serialNumber = 1,
+): PolaroidEditorialMeta {
+  const category = config.categories.find((item) => item.label === meal.mealType);
+  const categoryTag = category?.en ?? meal.mealType;
+  const fullDate = formatPolaroidFullDate(meal.mealDate);
+  const trimmedTime = meal.mealTime.trim();
+  const trimmedFood = meal.foodText.trim();
+  const trimmedNote = meal.note?.trim() ?? '';
+
+  const badgeText = showTime && trimmedTime ? `${fullDate} · ${trimmedTime}` : fullDate;
+
+  return {
+    categoryTag,
+    mealTypeLabel: meal.mealType,
+    foodTitle: trimmedFood || trimmedNote || meal.mealType,
+    noteText: trimmedFood ? trimmedNote : '',
+    badgeText,
+    brandSignature: config.polaroid.signature,
+    serialLabel: formatMealSerialLabel(serialNumber),
+  };
+}
+
+export type PolaroidTitleRun = {
+  text: string;
+  muted?: boolean;
+};
+
+export type PolaroidTitleFormatResult = {
+  isDishList: boolean;
+  displayText: string;
+  runs: PolaroidTitleRun[];
+};
+
+export type PolaroidTitleTypography = {
+  fontSize: number;
+  lineHeight: number;
+  letterSpacing: number;
+};
+
+const SENTENCE_PUNCTUATION_RE = /[。！？；：]/;
+const LIST_SEPARATOR_RE = /[\s,，、/]+/;
+
+/**
+ * Render-only formatting: turns short space/comma/slash/newline-separated dish lists
+ * into tokens connected by a muted interpunct token ("·") with uniform 0.3em gaps,
+ * without mutating stored user text or splitting full sentences.
+ */
+export function formatPolaroidTitleRuns(rawTitle: string): PolaroidTitleFormatResult {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) {
+    return { isDishList: false, displayText: '', runs: [] };
+  }
+  if (!SENTENCE_PUNCTUATION_RE.test(trimmed)) {
+    const tokens = trimmed.split(LIST_SEPARATOR_RE).filter(Boolean);
+    if (tokens.length >= 2 && tokens.every((token) => Array.from(token).length <= 6)) {
+      const runs: PolaroidTitleRun[] = [];
+      tokens.forEach((token, idx) => {
+        if (idx > 0) runs.push({ text: '·', muted: true });
+        runs.push({ text: token });
+      });
+      return {
+        isDishList: true,
+        displayText: tokens.join(' · '),
+        runs,
+      };
+    }
+  }
+  return {
+    isDishList: false,
+    displayText: trimmed,
+    runs: [{ text: trimmed }],
+  };
+}
+
+/**
+ * 4-tier compact print typography locked for the 266px left column (0px CJK tracking).
+ */
+export function selectPolaroidTitleTypography(displayText: string): PolaroidTitleTypography {
+  const length = Array.from(displayText.replace(/\s+/g, '')).length;
+  if (length <= 8) return { fontSize: 21, lineHeight: 27, letterSpacing: 0 };
+  if (length <= 14) return { fontSize: 19.5, lineHeight: 25, letterSpacing: 0 };
+  if (length <= 24) return { fontSize: 16.5, lineHeight: 22, letterSpacing: 0 };
+  return { fontSize: 14.5, lineHeight: 20, letterSpacing: 0 };
 }
 
 export function buildPolaroidFilename(

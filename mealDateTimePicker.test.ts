@@ -19,7 +19,7 @@ assert.equal(oct.getDate(), 1);
 const fallback = parseDateToMonth('invalid-date', new Date(2026, 11, 6, 12));
 assert.equal(fallback.getFullYear(), 2026);
 assert.equal(fallback.getMonth(), 11);
-assert.equal(formatDisplayDate('2026-12-06'), '2026/12/06');
+assert.equal(formatDisplayDate('2026-12-06'), '2026.12.06');
 
 // 2. Time parsing, formatting, and wheel scroll offset clamping
 assert.equal(HOURS.length, 24);

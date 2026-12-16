@@ -109,7 +109,7 @@ export const appConfig: AppConfig = {
       mark: '今天',
       emptyTitle: '今天还没有留下照片',
       emptyCopy: '吃完这一餐，再慢慢记下来。',
-      emptyAction: '添加第一餐',
+      emptyAction: '+ 记录今日第一餐',
     },
     history: {
       title: '往前翻',
@@ -127,7 +127,7 @@ export const appConfig: AppConfig = {
     editor: {
       addTitle: '添加一餐',
       editTitle: '编辑这一餐',
-      foodPlaceholder: '吃了什么？',
+      foodPlaceholder: '吃了什么？写一句话，或用空格列菜名',
       notePlaceholder: '备注（可选）',
       saveNew: '保存这一餐',
       saveEdit: '保存修改',

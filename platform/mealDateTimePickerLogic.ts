@@ -30,5 +30,5 @@ export function wheelIndexFromOffset(offsetY: number, itemHeight: number, itemCo
 }
 
 export function formatDisplayDate(dateStr: string): string {
-  return isValidMealDate(dateStr) ? dateStr.trim().replace(/-/g, '/') : dateStr;
+  return isValidMealDate(dateStr) ? dateStr.trim().replace(/-/g, '.') : dateStr;
 }

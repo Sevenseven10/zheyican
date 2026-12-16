@@ -13,8 +13,13 @@ import {
 import {
   buildPolaroidFilename,
   clampPolaroidPhotoIndex,
+  computeMealSerialNumber,
+  formatMealSerialLabel,
   formatPolaroidCaption,
+  formatPolaroidEditorialMeta,
   formatPolaroidHeadline,
+  formatPolaroidTitleRuns,
+  selectPolaroidTitleTypography,
 } from './export/polaroidLogic';
 import { LAST_EXPORT_STORAGE_KEY } from './storage/lastExportRecord';
 import { WEB_DATABASE_NAME, WEB_PHOTO_REFERENCE_PREFIX } from './storage/web/indexedDbRepositories';
@@ -116,6 +121,42 @@ assert.equal(clampPolaroidPhotoIndex(meals[1], 5), 1);
 assert.equal(clampPolaroidPhotoIndex(meals[1], -2), 0);
 assert.equal(buildPolaroidFilename(meals[1], 0), 'zheyican-polaroid-2026-08-18-1316.png');
 assert.equal(buildPolaroidFilename(meals[1], 1), 'zheyican-polaroid-2026-08-18-1316-2.png');
+
+// Polaroid 600 2x2 print block formatting, cumulative serial number & default showTime=false
+assert.equal(computeMealSerialNumber(meals, 'm4'), 1, 'Earliest meal must be NO. 001');
+assert.equal(computeMealSerialNumber(meals, 'm1'), 2);
+assert.equal(computeMealSerialNumber(meals, 'm2'), 3);
+assert.equal(computeMealSerialNumber(meals, 'm3'), 4);
+assert.equal(formatMealSerialLabel(1), 'NO. 001');
+assert.equal(formatMealSerialLabel(16), 'NO. 016');
+assert.equal(formatMealSerialLabel(1000), 'NO. 1000');
+
+const editorialDefault = formatPolaroidEditorialMeta(meals[1], false, appConfig, 16);
+assert.equal(editorialDefault.mealTypeLabel, '午餐');
+assert.equal(editorialDefault.badgeText, '2026.08.18');
+assert.equal(editorialDefault.brandSignature, '这一餐');
+assert.equal(editorialDefault.serialLabel, 'NO. 016');
+
+const editorialWithTime = formatPolaroidEditorialMeta(meals[1], true, appConfig, 16);
+assert.equal(editorialWithTime.badgeText, '2026.08.18 · 13:16');
+
+// Smart dish-list interpunct formatting & 4-tier dynamic typography (262px left column)
+const testAList = formatPolaroidTitleRuns('意面 沙拉 咖啡 面包');
+assert.equal(testAList.isDishList, true);
+assert.equal(testAList.displayText, '意面 · 沙拉 · 咖啡 · 面包');
+assert.equal(testAList.runs.filter((run) => run.muted).length, 3);
+
+const testBList = formatPolaroidTitleRuns('青酱大虾意面、牛油果鸡胸沙拉、冰美式、海盐可颂、巴斯克芝士蛋糕、无花果酸奶碗');
+assert.equal(testBList.isDishList, false, 'Tokens > 6 chars must stay unsplit or fall back cleanly');
+
+const testCSentence = formatPolaroidTitleRuns('平安夜和朋友在窗边吃了烤鸡和热红酒，聊到店里打烊才慢悠悠走回家');
+assert.equal(testCSentence.isDishList, false);
+
+assert.equal(selectPolaroidTitleTypography('开心').fontSize, 21);
+assert.equal(selectPolaroidTitleTypography('意面 · 沙拉 · 咖啡 · 面包').fontSize, 19.5);
+assert.equal(selectPolaroidTitleTypography('平安夜的烤鸡与热红酒').fontSize, 19.5);
+assert.equal(selectPolaroidTitleTypography('平安夜和朋友在窗边吃了烤鸡和热红酒，聊到店里打烊才慢悠悠走回家').fontSize, 14.5);
+assert.equal(selectPolaroidTitleTypography('意面 · 沙拉 · 咖啡 · 面包').letterSpacing, 0);
 
 // 5. High-DPR Canvas scaling & iOS Safari canvas pixel safety
 assert.equal(computeExportDpr(420, 540), 3, 'Polaroid should render at 3x DPR');
