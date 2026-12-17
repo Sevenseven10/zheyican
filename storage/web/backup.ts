@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { StoredWebMeal, StoredWebPhoto } from './indexedDbRepositories';
 
 export const TARGET_PART_SIZE = 50 * 1024 * 1024;
+export const DOWNLOAD_REVOKE_DELAY_MS = 5000;
 export type BackupPartPlan = { mealIds: string[]; estimatedBytes: number };
 export type BackupManifest = { format: 'zheyican-backup'; version: 1; backupId: string; exportedAt: string; partIndex: number; partCount: number; meals: StoredWebMeal[]; photos: Array<Pick<StoredWebPhoto, 'photoId' | 'mimeType' | 'originalWidth' | 'originalHeight' | 'size'>> };
 export type BackupSource = {
@@ -60,9 +61,21 @@ export async function createBackupPart(source: BackupSource, plan: { backupId: s
 type ValidatedPart = { file: File; manifest: BackupManifest };
 const isMeal = (value: unknown): value is StoredWebMeal => !!value && typeof value === 'object' && typeof (value as StoredWebMeal).id === 'string' && Array.isArray((value as StoredWebMeal).photos);
 
+export function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  return (error as { name?: unknown }).name === 'AbortError';
+}
+
 async function readAndValidatePart(file: File): Promise<ValidatedPart> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new Error(`无法读取备份包：${file.name}`);
+  }
   let entries: Record<string, Uint8Array>;
-  try { entries = unzipSync(new Uint8Array(await file.arrayBuffer())); } catch { throw new Error(`无法读取备份包：${file.name}`); }
+  try { entries = unzipSync(new Uint8Array(bytes)); } catch { throw new Error(`无法读取备份包：${file.name}`); }
   const manifestBytes = entries['manifest.json'];
   if (!manifestBytes) throw new Error(`备份包缺少 manifest：${file.name}`);
   let manifest: BackupManifest;
@@ -103,8 +116,35 @@ export async function restoreValidatedParts(source: BackupSource, parts: Validat
   return total;
 }
 
-export async function saveBackupPart(file: File) {
-  const navigatorWithShare = navigator as Navigator & { canShare?: (data: ShareData) => boolean; share?: (data: ShareData) => Promise<void> };
-  if (navigatorWithShare.canShare?.({ files: [file] }) && navigatorWithShare.share) { await navigatorWithShare.share({ files: [file], title: file.name }); return; }
-  const url = URL.createObjectURL(file); const link = document.createElement('a'); link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+export async function saveBackupPart(
+  file: File,
+  options?: { revokeDelayMs?: number },
+): Promise<'saved' | 'cancelled'> {
+  const navigatorWithShare = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & { canShare?: (data: ShareData) => boolean; share?: (data: ShareData) => Promise<void> })
+    : null;
+  if (navigatorWithShare?.canShare?.({ files: [file] }) && navigatorWithShare.share) {
+    try {
+      await navigatorWithShare.share({ files: [file], title: file.name });
+      return 'saved';
+    } catch (error) {
+      if (isAbortError(error)) return 'cancelled';
+      throw error;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  const host = document.body ?? document.documentElement;
+  host?.appendChild(link);
+  link.click();
+  const delayMs = options?.revokeDelayMs ?? DOWNLOAD_REVOKE_DELAY_MS;
+  setTimeout(() => {
+    try { link.remove(); } catch { /* Node may already be detached. */ }
+    URL.revokeObjectURL(url);
+  }, delayMs);
+  return 'saved';
 }

@@ -1,6 +1,6 @@
 import { appConfig } from '../../config/appConfig';
 import type { Meal, PhotoComposition } from '../../domain/meal';
-import { normalizePhoto } from '../../photoLayout';
+import { normalizePhoto, normalizeRotation } from '../../photoLayout';
 import type { MealRepository, PhotoRepository, TemporaryPhoto } from '../contracts';
 import { scheduleLegacyVerificationCleanup } from './legacyVerificationCleanup';
 import type { LegacyVerificationCleanupReport } from './legacyVerificationCleanup';
@@ -78,6 +78,62 @@ export type IndexedDbRepositories = {
   legacyCleanupReport: LegacyVerificationCleanupReport;
   close(): void;
 };
+
+const roundCompositionNumber = (value: number) => Math.round(value * 10000) / 10000;
+
+function normalizeStoredPhotoComposition(photo: StoredWebPhotoComposition) {
+  const normalized = normalizePhoto({ ...photo, uri: photo.photoId });
+  return {
+    photoId: photo.photoId,
+    originalWidth: normalized.originalWidth,
+    originalHeight: normalized.originalHeight,
+    rotation: normalizeRotation(normalized.rotation),
+    scale: roundCompositionNumber(normalized.scale),
+    offsetX: roundCompositionNumber(normalized.offsetX),
+    offsetY: roundCompositionNumber(normalized.offsetY),
+  };
+}
+
+/**
+ * Compares two stored meals by business content (ignoring object key order and default-value noise
+ * such as undefined vs 0 rotation or empty string vs null note).
+ */
+export function areStoredMealContentsEquivalent(left: StoredWebMeal, right: StoredWebMeal): boolean {
+  if (
+    left.mealDate !== right.mealDate
+    || left.mealTime !== right.mealTime
+    || left.mealType !== right.mealType
+    || left.foodText.trim() !== right.foodText.trim()
+    || (left.note?.trim() || null) !== (right.note?.trim() || null)
+    || left.photos.length !== right.photos.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < left.photos.length; i += 1) {
+    const a = normalizeStoredPhotoComposition(left.photos[i]);
+    const b = normalizeStoredPhotoComposition(right.photos[i]);
+    if (
+      a.photoId !== b.photoId
+      || a.originalWidth !== b.originalWidth
+      || a.originalHeight !== b.originalHeight
+      || a.rotation !== b.rotation
+      || a.scale !== b.scale
+      || a.offsetX !== b.offsetX
+      || a.offsetY !== b.offsetY
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Semantic equality for same-ID restore deduplication.
+ * Prevents false conflicts from key ordering or normalized defaults while protecting local edits.
+ */
+export function areStoredMealsSemanticallyEqual(left: StoredWebMeal, right: StoredWebMeal): boolean {
+  return left.id === right.id && areStoredMealContentsEquivalent(left, right);
+}
 
 export function resolveRuntimeWebDatabaseName(configuredName?: string) {
   if (!configuredName) return WEB_DATABASE_NAME;
@@ -403,12 +459,25 @@ export function createIndexedDbRepositories(options: IndexedDbRepositoryOptions 
         const mealStore = transaction.objectStore(MEALS_STORE_NAME);
         const photoStore = transaction.objectStore(PHOTOS_STORE_NAME);
         const counts: RestoreCounts = { added: 0, skipped: 0, conflicts: 0, photosAdded: 0 };
+        const existingMeals = await requestResult(mealStore.getAll()) as StoredWebMeal[];
+        const existingById = new Map(existingMeals.map((item) => [item.id, item]));
+        const knownMeals = [...existingMeals];
         const addedMeals: StoredWebMeal[] = [];
         for (const meal of incomingMeals) {
-          const existing = await requestResult(mealStore.get(meal.id)) as StoredWebMeal | undefined;
-          if (!existing) { addedMeals.push(meal); counts.added += 1; }
-          else if (JSON.stringify(existing) === JSON.stringify(meal)) counts.skipped += 1;
-          else counts.conflicts += 1;
+          const existing = existingById.get(meal.id);
+          if (existing) {
+            if (areStoredMealsSemanticallyEqual(existing, meal)) counts.skipped += 1;
+            else counts.conflicts += 1;
+            continue;
+          }
+          if (knownMeals.some((candidate) => areStoredMealContentsEquivalent(candidate, meal))) {
+            counts.skipped += 1;
+            continue;
+          }
+          existingById.set(meal.id, meal);
+          knownMeals.push(meal);
+          addedMeals.push(meal);
+          counts.added += 1;
         }
         const requiredPhotoIds = new Set(addedMeals.flatMap((meal) => meal.photos.map((photo) => photo.photoId)));
         for (const photo of incomingPhotos) {

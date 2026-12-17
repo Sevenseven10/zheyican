@@ -25,7 +25,7 @@ import { MealDateTimeFields } from './platform/mealDateTimeFields';
 import type { PhotoInputAsset } from './platform/photoInput';
 import { getComposedImageLayout, hasIntrinsicDimensions, normalizePhoto, normalizeRotation } from './photoLayout';
 import { mealRepository, photoRepository } from './storage';
-import { backupAvailable, backupSource, createBackupPart, planBackup, restoreValidatedParts, saveBackupPart, validateRestore } from './storage/backup';
+import { backupAvailable, backupSource, createBackupPart, isAbortError, planBackup, restoreValidatedParts, saveBackupPart, validateRestore } from './storage/backup';
 import { formatLastExportLabel, readLastExportAt, writeLastExportAt } from './storage/lastExportRecord';
 import { ensureFirstRecordAt, readFirstRecordAt, readReminderDismissedAt, shouldShowBackupReminder, writeReminderDismissedAt } from './storage/backupReminder';
 import { MonthlyReceiptModal } from './export/MonthlyReceiptModal';
@@ -329,7 +329,11 @@ function DataBackup({ meals, onBack, onRestoreComplete, onBackupComplete }: { me
     if (!backupPlan || !readyPart || busy) return;
     setBusy(true);
     try {
-      await saveBackupPart(readyPart.file);
+      const outcome = await saveBackupPart(readyPart.file);
+      if (outcome === 'cancelled') {
+        setMessage('');
+        return;
+      }
       setReadyPart(null);
       if (partIndex + 1 < backupPlan.parts.length) { const next = partIndex + 1; setPartIndex(next); setMessage('上一卷已释放，请生成下一卷。'); }
       else {
@@ -341,11 +345,15 @@ function DataBackup({ meals, onBack, onRestoreComplete, onBackupComplete }: { me
         resetBackupPlan();
         setMessage('导出完成。');
       }
-    } catch (error) { setMessage(error instanceof Error ? error.message : '这一卷暂时无法保存。'); } finally { setBusy(false); }
+    } catch (error) {
+      if (isAbortError(error)) setMessage('');
+      else setMessage(error instanceof Error ? error.message : '这一卷暂时无法保存。');
+    } finally { setBusy(false); }
   };
   const selectRestore = () => {
     if (!backupAvailable || busy) return;
     const input = document.createElement('input'); input.type = 'file'; input.accept = '.zip,application/zip'; input.multiple = true;
+    input.oncancel = () => { setMessage(''); };
     input.onchange = () => { const files = Array.from(input.files ?? []); if (files.length) void restore(files); }; input.click();
   };
   const restore = async (files: File[]) => {
@@ -364,6 +372,8 @@ function DataBackup({ meals, onBack, onRestoreComplete, onBackupComplete }: { me
         try { await onRestoreComplete(); } catch { refreshFailed = true; }
         if (!refreshFailed) setMessage(`恢复完成：新增 ${result.added} 餐，跳过 ${result.skipped} 餐，冲突 ${result.conflicts} 餐。`);
         else setMessage('恢复已经完成，但当前列表刷新失败，请重新打开后查看。');
+      } else if (isAbortError(persistenceError)) {
+        setMessage('');
       } else {
         setMessage(persistenceError instanceof Error ? persistenceError.message : '恢复暂时无法完成。');
       }
