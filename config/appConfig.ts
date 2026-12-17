@@ -133,7 +133,7 @@ export const appConfig: AppConfig = {
     editor: {
       addTitle: '添加一餐',
       editTitle: '编辑这一餐',
-      foodPlaceholder: '吃了什么？写一句话，或用空格列菜名',
+      foodPlaceholder: '吃了什么',
       notePlaceholder: '备注（可选）',
       saveNew: '保存这一餐',
       saveEdit: '保存修改',
