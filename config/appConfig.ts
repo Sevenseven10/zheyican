@@ -109,10 +109,10 @@ export const appConfig: AppConfig = {
       history: '历史',
     },
     today: {
-      mark: '今天',
+      mark: '今日食事',
       emptyTitle: '今天还没有留下照片',
       emptyCopy: '吃完这一餐，再慢慢记下来。',
-      emptyAction: '+ 记一餐',
+      emptyAction: '添加第一餐',
     },
     history: {
       title: '往前翻',
