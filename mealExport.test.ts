@@ -14,11 +14,13 @@ import {
   buildPolaroidFilename,
   clampPolaroidPhotoIndex,
   computeMealSerialNumber,
+  computePolaroidFrameLayout,
   formatMealSerialLabel,
   formatPolaroidCaption,
   formatPolaroidEditorialMeta,
   formatPolaroidHeadline,
   formatPolaroidTitleRuns,
+  POLAROID_BACKDROP_OPTIONS,
   selectPolaroidTitleTypography,
 } from './export/polaroidLogic';
 import { LAST_EXPORT_STORAGE_KEY } from './storage/lastExportRecord';
@@ -89,7 +91,7 @@ assert.equal(emptyMonths[0].mealCount, 0);
 
 // 2. Monthly receipt aggregation, reverse chronological order & featured selection
 const augReceipt = buildMonthlyReceiptData(meals, '2026-08');
-assert.equal(augReceipt.title, '8月 · 私人餐单小票');
+assert.equal(augReceipt.title, '8月 · 食事清单');
 assert.equal(augReceipt.recordId, '#202608');
 assert.equal(augReceipt.barcodeCode, 'ZHEYICAN-202608');
 assert.equal(augReceipt.dateRangeLabel, '08.05 – 08.18');
@@ -215,5 +217,24 @@ assert.ok(polaroidModalSource.includes("WebkitTouchCallout: 'default'"), 'Polaro
 assert.ok(receiptModalSource.includes('env(safe-area-inset-top)') && receiptModalSource.includes('env(safe-area-inset-bottom)'), 'Receipt overlay must clear iOS PWA top status bar and bottom home indicator');
 assert.ok(polaroidModalSource.includes('env(safe-area-inset-top)') && polaroidModalSource.includes('env(safe-area-inset-bottom)'), 'Polaroid overlay must clear iOS PWA top status bar and bottom home indicator');
 assert.ok(!receiptModalSource.includes('<Modal') && !polaroidModalSource.includes('<Modal'), 'Export overlays must render in-tree instead of RNW Modal portal so iOS share return never locks back navigation');
+assert.ok(!polaroidModalSource.includes('暖光胶片感'), 'Warm film toggle must be removed from PolaroidModal');
+assert.ok(!polaroidModalSource.includes('显示具体时间'), 'Show-time toggle must be removed from PolaroidModal');
+assert.ok(polaroidModalSource.includes('胶片质感'), 'PolaroidModal must expose 胶片质感 switch');
+assert.deepEqual(
+  POLAROID_BACKDROP_OPTIONS.map((item) => item.label),
+  ['纯相纸', '同图散景', '素白装裱'],
+  'Polaroid backdrop segmented control must expose the exact 3 single-layer options',
+);
+const pureFrame = computePolaroidFrameLayout('pure');
+assert.equal(pureFrame.canvasWidth, 420);
+assert.equal(pureFrame.canvasHeight, 512);
+const bokehFrame = computePolaroidFrameLayout('bokeh');
+assert.equal(bokehFrame.canvasWidth, 420);
+assert.equal(bokehFrame.canvasHeight, 560, '3:4 backdrop canvas must be 420x560 (1260x1680 at 3x)');
+assert.equal(Math.round(bokehFrame.cardWidth * 3), 984, 'Polaroid card width must occupy ~78% (984px at 3x)');
+assert.ok(
+  bokehFrame.cardY < (bokehFrame.canvasHeight - bokehFrame.cardHeight) / 2,
+  'Polaroid card on 3:4 backdrop must sit slightly above geometric center',
+);
 
 console.log('meal export, appConfig theming and UI polish tests passed');

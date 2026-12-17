@@ -166,32 +166,35 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
           {receiptData.featuredCandidates.length > 0 ? (
             <View style={styles.featuredSection}>
               <Text style={styles.sectionLabel}>本月精选照片</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: selectedFeaturedId === null }}
-                  onPress={() => setSelectedFeaturedId(null)}
-                  style={[styles.chip, selectedFeaturedId === null && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, selectedFeaturedId === null && styles.chipTextActive]}>不展示图片</Text>
-                </Pressable>
-                {receiptData.featuredCandidates.map((candidate) => {
-                  const active = receiptData.featured?.mealId === candidate.mealId;
-                  return (
-                    <Pressable
-                      key={candidate.mealId}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => setSelectedFeaturedId(candidate.mealId)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
-                        {candidate.dateShort} {candidate.mealType}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+              <View style={styles.chipScrollWrap}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, styles.featuredChipRow]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: selectedFeaturedId === null }}
+                    onPress={() => setSelectedFeaturedId(null)}
+                    style={[styles.chip, selectedFeaturedId === null && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, selectedFeaturedId === null && styles.chipTextActive]}>不展示图片</Text>
+                  </Pressable>
+                  {receiptData.featuredCandidates.map((candidate) => {
+                    const active = receiptData.featured?.mealId === candidate.mealId;
+                    return (
+                      <Pressable
+                        key={candidate.mealId}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => setSelectedFeaturedId(candidate.mealId)}
+                        style={[styles.chip, active && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
+                          {candidate.dateShort} {candidate.mealType}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <View pointerEvents="none" style={styles.chipFadeRight} />
+              </View>
             </View>
           ) : null}
 
@@ -210,6 +213,7 @@ export function MonthlyReceiptModal({ visible, meals, onClose }: Props) {
                   height: 'auto',
                   display: 'block',
                   margin: '0 auto',
+                  filter: 'drop-shadow(0 1px 2px rgba(24, 25, 22, 0.18)) drop-shadow(3px 8px 16px rgba(24, 25, 22, 0.14)) drop-shadow(8px 22px 42px rgba(24, 25, 22, 0.13))',
                   WebkitTouchCallout: 'default',
                   userSelect: 'none',
                 },
@@ -269,7 +273,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 28,
+    paddingBottom: 96,
   },
   monthBar: {
     flexDirection: 'row',
@@ -285,7 +289,19 @@ const styles = StyleSheet.create({
   monthSubLabel: { color: '#777872', fontSize: 12, marginTop: 3 },
   featuredSection: { marginTop: 12 },
   sectionLabel: { color: '#666762', fontSize: 12, marginBottom: 8, letterSpacing: 0.3 },
+  chipScrollWrap: { position: 'relative' },
   chipRow: { flexDirection: 'row', gap: 8, paddingVertical: 4 },
+  featuredChipRow: { paddingRight: 28 },
+  chipFadeRight: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 32,
+    ...(Platform.OS === 'web'
+      ? ({ backgroundImage: 'linear-gradient(to right, rgba(243, 242, 237, 0), rgba(243, 242, 237, 0.94) 76%, #F3F2ED)' } as object)
+      : { backgroundColor: 'rgba(243, 242, 237, 0.65)' }),
+  },
   chip: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#BDBEB7',
@@ -302,10 +318,11 @@ const styles = StyleSheet.create({
   chipTextActive: { color: PAPER, fontWeight: '500' },
   previewFrame: {
     marginTop: 18,
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-    backgroundColor: '#E9E8E1',
-    borderRadius: 4,
+    paddingTop: 24,
+    paddingBottom: 34,
+    paddingHorizontal: 22,
+    backgroundColor: '#E2DED6',
+    borderRadius: 6,
     minHeight: 220,
     justifyContent: 'center',
   },

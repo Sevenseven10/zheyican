@@ -4,7 +4,13 @@ import type { ViewStyle } from 'react-native';
 import { appConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { isIosSafari, saveRenderedPng } from './canvasUtils';
-import { buildPolaroidFilename, clampPolaroidPhotoIndex, computeMealSerialNumber } from './polaroidLogic';
+import {
+  buildPolaroidFilename,
+  clampPolaroidPhotoIndex,
+  computeMealSerialNumber,
+  POLAROID_BACKDROP_OPTIONS,
+} from './polaroidLogic';
+import type { PolaroidBackdropMode } from './polaroidLogic';
 import { renderPolaroidToImage } from './renderPolaroid';
 import type { RenderedImageResult } from './renderMonthlyReceipt';
 
@@ -26,8 +32,8 @@ const webFooterInset: ViewStyle = Platform.OS === 'web'
 
 export function PolaroidModal({ meal, meals = [], onClose }: Props) {
   const [photoIndex, setPhotoIndex] = useState(0);
-  const [showTime, setShowTime] = useState(false);
-  const [warmFilm, setWarmFilm] = useState(false);
+  const [filmTexture, setFilmTexture] = useState(false);
+  const [backdrop, setBackdrop] = useState<PolaroidBackdropMode>('pure');
   const [rendered, setRendered] = useState<RenderedImageResult | null>(null);
   const [rendering, setRendering] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -36,8 +42,8 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
   useEffect(() => {
     if (!meal) return;
     setPhotoIndex(0);
-    setShowTime(false);
-    setWarmFilm(false);
+    setFilmTexture(false);
+    setBackdrop('pure');
     setStatusMessage('');
   }, [meal?.id]);
 
@@ -48,7 +54,7 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
     setStatusMessage('');
     const safeIndex = clampPolaroidPhotoIndex(meal, photoIndex);
     const serialNumber = computeMealSerialNumber(meals, meal.id);
-    void renderPolaroidToImage(meal, { photoIndex: safeIndex, showTime, warmFilm, serialNumber })
+    void renderPolaroidToImage(meal, { photoIndex: safeIndex, filmTexture, backdrop, serialNumber })
       .then((result) => {
         if (!cancelled) setRendered(result);
       })
@@ -62,7 +68,7 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
         if (!cancelled) setRendering(false);
       });
     return () => { cancelled = true; };
-  }, [meal, photoIndex, showTime, warmFilm]);
+  }, [meal, photoIndex, filmTexture, backdrop]);
 
   const handleSave = async () => {
     if (!meal || !rendered || saving) return;
@@ -100,7 +106,7 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
       </View>
 
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.previewFrame}>
+          <View style={[styles.previewFrame, backdrop !== 'pure' && styles.previewFrameBackdrop]}>
             {Platform.OS !== 'web' ? (
               <Text style={styles.previewPlaceholder}>拍立得相纸导出目前仅在网页版本可用。</Text>
             ) : rendering && !rendered ? (
@@ -110,13 +116,16 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
                 src: rendered.dataUrl,
                 alt: '单餐拍立得相纸预览',
                 style: {
-                  width: '100%',
-                  maxWidth: 280,
+                  width: backdrop === 'pure' ? '100%' : 'auto',
+                  maxWidth: backdrop === 'pure' ? 280 : 244,
+                  maxHeight: backdrop === 'pure' ? 'none' : '44vh',
                   height: 'auto',
                   display: 'block',
                   margin: '0 auto',
                   borderRadius: 2,
-                  boxShadow: '0 1px 2px rgba(24, 25, 22, 0.18), 3px 8px 16px rgba(24, 25, 22, 0.14), 8px 22px 42px rgba(24, 25, 22, 0.13)',
+                  boxShadow: backdrop === 'pure'
+                    ? '0 1px 2px rgba(24, 25, 22, 0.18), 3px 8px 16px rgba(24, 25, 22, 0.14), 8px 22px 42px rgba(24, 25, 22, 0.13)'
+                    : '0 2px 12px rgba(24, 25, 22, 0.12)',
                   WebkitTouchCallout: 'default',
                   userSelect: 'none',
                 },
@@ -153,27 +162,40 @@ export function PolaroidModal({ meal, meals = [], onClose }: Props) {
           <View style={styles.toggleGroup}>
             <Pressable
               accessibilityRole="switch"
-              accessibilityState={{ checked: showTime }}
-              onPress={() => setShowTime((prev) => !prev)}
+              accessibilityState={{ checked: filmTexture }}
+              onPress={() => setFilmTexture((prev) => !prev)}
               style={styles.toggleRow}
             >
-              <Text style={styles.toggleLabel}>显示具体时间</Text>
-              <View style={[styles.switchTrack, showTime && styles.switchTrackOn]}>
-                <View style={[styles.switchThumb, showTime && styles.switchThumbOn]} />
+              <Text style={styles.toggleLabel}>胶片质感</Text>
+              <View style={[styles.switchTrack, filmTexture && styles.switchTrackOn]}>
+                <View style={[styles.switchThumb, filmTexture && styles.switchThumbOn]} />
               </View>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityState={{ checked: warmFilm }}
-              onPress={() => setWarmFilm((prev) => !prev)}
-              style={[styles.toggleRow, styles.toggleRowLast]}
-            >
-              <Text style={styles.toggleLabel}>暖光胶片感</Text>
-              <View style={[styles.switchTrack, warmFilm && styles.switchTrackOn]}>
-                <View style={[styles.switchThumb, warmFilm && styles.switchThumbOn]} />
+            <View style={[styles.toggleRow, styles.toggleRowLast, styles.backdropRow]}>
+              <View style={styles.segmentedControl} accessibilityRole="radiogroup">
+                {POLAROID_BACKDROP_OPTIONS.map((option, index) => {
+                  const active = backdrop === option.id;
+                  return (
+                    <Pressable
+                      key={option.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active, checked: active }}
+                      onPress={() => setBackdrop(option.id)}
+                      style={[
+                        styles.segmentOption,
+                        index > 0 && styles.segmentOptionDivider,
+                        active && styles.segmentOptionActive,
+                      ]}
+                    >
+                      <Text style={[styles.segmentOptionText, active && styles.segmentOptionTextActive]}>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-            </Pressable>
+            </View>
           </View>
 
           {Platform.OS === 'web' && rendered ? (
@@ -226,7 +248,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     paddingTop: 14,
-    paddingBottom: 44,
+    paddingBottom: 68,
   },
   previewFrame: {
     paddingVertical: 22,
@@ -235,6 +257,10 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     minHeight: 220,
     justifyContent: 'center',
+  },
+  previewFrameBackdrop: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
   },
   previewPlaceholder: { color: '#666762', fontSize: 13.5, textAlign: 'center', paddingVertical: 56 },
   optionBlock: { marginTop: 14 },
@@ -265,24 +291,71 @@ const styles = StyleSheet.create({
     borderColor: '#D6D6CE',
   },
   toggleRowLast: { borderBottomWidth: 0 },
+  backdropRow: { paddingVertical: 12 },
+  segmentedControl: {
+    flex: 1,
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderColor: '#BDBEB7',
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: 'transparent',
+  },
+  segmentOption: {
+    flex: 1,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    backgroundColor: 'transparent',
+  },
+  segmentOptionDivider: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderColor: '#BDBEB7',
+  },
+  segmentOptionActive: {
+    backgroundColor: '#262422',
+  },
+  segmentOptionText: {
+    color: '#555650',
+    fontSize: 13,
+    fontWeight: '400',
+    letterSpacing: 0.2,
+  },
+  segmentOptionTextActive: {
+    color: PAPER,
+    fontWeight: '500',
+  },
   toggleLabel: { color: INK, fontSize: 14.5 },
   switchTrack: {
-    width: 38,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#D0D0C8',
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#E8E7E0',
+    borderWidth: 1,
+    borderColor: '#B5B6AE',
     padding: 2,
     justifyContent: 'center',
   },
-  switchTrackOn: { backgroundColor: '#57544D' },
+  switchTrackOn: {
+    backgroundColor: '#262422',
+    borderColor: '#262422',
+  },
   switchThumb: {
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: PAPER,
+    backgroundColor: '#FAF9F5',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#C5C6BE',
     alignSelf: 'flex-start',
   },
-  switchThumbOn: { alignSelf: 'flex-end' },
+  switchThumbOn: {
+    backgroundColor: '#FFFFFF',
+    borderColor: 'transparent',
+    alignSelf: 'flex-end',
+  },
   saveHint: { color: '#777872', fontSize: 12, textAlign: 'center', marginTop: 14 },
   statusText: { color: INK, fontSize: 13, textAlign: 'center', marginTop: 8 },
   footer: {

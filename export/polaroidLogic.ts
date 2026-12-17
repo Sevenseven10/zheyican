@@ -3,10 +3,68 @@ import type { AppConfig } from '../config/appConfig';
 import type { Meal } from '../domain/meal';
 import { formatMealContent, formatShortDate } from './monthlyReceiptLogic';
 
+export type PolaroidBackdropMode = 'pure' | 'bokeh' | 'mount';
+
+export const POLAROID_BACKDROP_OPTIONS: ReadonlyArray<{ id: PolaroidBackdropMode; label: string }> = [
+  { id: 'pure', label: '纯相纸' },
+  { id: 'bokeh', label: '同图散景' },
+  { id: 'mount', label: '素白装裱' },
+];
+
+export const POLAROID_MOUNT_LAYOUT = {
+  canvasWidth: 420,
+  canvasHeight: 560, // 3:4 (3x = 1260 x 1680)
+  cardWidthRatio: 0.78, // ~984 x 1200 at 3x
+  verticalLiftRatio: 0.015, // 1.5% upward lift to avoid visual drop
+  mountBg: '#EFEFED',
+} as const;
+
+export type PolaroidFrameLayout = {
+  canvasWidth: number;
+  canvasHeight: number;
+  cardX: number;
+  cardY: number;
+  cardWidth: number;
+  cardHeight: number;
+};
+
+export function computePolaroidFrameLayout(
+  backdrop: PolaroidBackdropMode,
+  baseWidth = 420,
+  baseHeight = 512,
+): PolaroidFrameLayout {
+  if (backdrop === 'pure') {
+    return {
+      canvasWidth: baseWidth,
+      canvasHeight: baseHeight,
+      cardX: 0,
+      cardY: 0,
+      cardWidth: baseWidth,
+      cardHeight: baseHeight,
+    };
+  }
+
+  const canvasWidth = POLAROID_MOUNT_LAYOUT.canvasWidth;
+  const canvasHeight = POLAROID_MOUNT_LAYOUT.canvasHeight;
+  const cardWidth = Math.round(canvasWidth * POLAROID_MOUNT_LAYOUT.cardWidthRatio);
+  const cardHeight = (cardWidth * baseHeight) / baseWidth;
+  const cardX = (canvasWidth - cardWidth) / 2;
+  const cardY = (canvasHeight - cardHeight) / 2 - canvasHeight * POLAROID_MOUNT_LAYOUT.verticalLiftRatio;
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    cardX,
+    cardY,
+    cardWidth,
+    cardHeight,
+  };
+}
+
 export type PolaroidOptions = {
   photoIndex: number;
-  showTime: boolean;
-  warmFilm: boolean;
+  filmTexture?: boolean;
+  backdrop?: PolaroidBackdropMode;
   serialNumber?: number;
 };
 

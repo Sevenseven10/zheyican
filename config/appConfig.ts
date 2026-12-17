@@ -40,6 +40,9 @@ export type AppConfig = {
       receiptEntry: string;
       backupEntry: string;
       backupEntryHint: string;
+      backupReminderText: string;
+      backupReminderAction: string;
+      backupReminderDismissLabel: string;
       polaroidEntry: string;
     };
     editor: {
@@ -109,7 +112,7 @@ export const appConfig: AppConfig = {
       mark: '今天',
       emptyTitle: '今天还没有留下照片',
       emptyCopy: '吃完这一餐，再慢慢记下来。',
-      emptyAction: '+ 记录今日第一餐',
+      emptyAction: '+ 记一餐',
     },
     history: {
       title: '往前翻',
@@ -122,6 +125,9 @@ export const appConfig: AppConfig = {
       receiptEntry: '月度小票',
       backupEntry: '数据与备份',
       backupEntryHint: '为以后的记录留一份副本',
+      backupReminderText: '数据仅存本地，记得偶尔备份',
+      backupReminderAction: '去备份',
+      backupReminderDismissLabel: '暂时关闭备份提醒',
       polaroidEntry: '制成相纸',
     },
     editor: {
@@ -151,7 +157,7 @@ export const appConfig: AppConfig = {
   },
   receipt: {
     modalTitle: '月度小票',
-    titleSuffix: '私人餐单小票',
+    titleSuffix: '食事清单',
     storeName: '这一餐',
     barcodePrefix: 'ZHEYICAN',
     featuredTitle: '★ 本月精选',

@@ -11,11 +11,14 @@ import {
 } from './canvasUtils';
 import {
   clampPolaroidPhotoIndex,
+  computePolaroidFrameLayout,
   formatPolaroidEditorialMeta,
   formatPolaroidTitleRuns,
+  POLAROID_MOUNT_LAYOUT,
   selectPolaroidTitleTypography,
 } from './polaroidLogic';
-import type { PolaroidOptions, PolaroidTitleRun } from './polaroidLogic';
+import type { PolaroidBackdropMode, PolaroidOptions, PolaroidTitleRun } from './polaroidLogic';
+import { normalizeRotation } from '../photoLayout';
 import type { RenderedImageResult } from './renderMonthlyReceipt';
 
 export type PolaroidTheme = {
@@ -379,6 +382,314 @@ function measureVisualMetrics(ctx: CanvasRenderingContext2D, sample: string, fal
   return { ascent, descent, height: ascent + descent };
 }
 
+/**
+ * Pure-JS separable 3-pass box blur with edge clamping (no ctx.filter dependency,
+ * guarantees identical creamy bokeh on Desktop, iOS Safari, and WeChat WebView with zero edge halo).
+ */
+function applyBoxBlurPassHorizontal(
+  src: Uint8ClampedArray,
+  dst: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const windowSize = radius * 2 + 1;
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * width * 4;
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+
+    for (let i = -radius; i <= radius; i += 1) {
+      const cx = Math.min(width - 1, Math.max(0, i));
+      const idx = rowOffset + cx * 4;
+      rSum += src[idx];
+      gSum += src[idx + 1];
+      bSum += src[idx + 2];
+    }
+
+    for (let x = 0; x < width; x += 1) {
+      const dstIdx = rowOffset + x * 4;
+      dst[dstIdx] = Math.round(rSum / windowSize);
+      dst[dstIdx + 1] = Math.round(gSum / windowSize);
+      dst[dstIdx + 2] = Math.round(bSum / windowSize);
+      dst[dstIdx + 3] = 255;
+
+      const removeX = Math.min(width - 1, Math.max(0, x - radius));
+      const addX = Math.min(width - 1, Math.max(0, x + radius + 1));
+      const removeIdx = rowOffset + removeX * 4;
+      const addIdx = rowOffset + addX * 4;
+      rSum += src[addIdx] - src[removeIdx];
+      gSum += src[addIdx + 1] - src[removeIdx + 1];
+      bSum += src[addIdx + 2] - src[removeIdx + 2];
+    }
+  }
+}
+
+function applyBoxBlurPassVertical(
+  src: Uint8ClampedArray,
+  dst: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const windowSize = radius * 2 + 1;
+  for (let x = 0; x < width; x += 1) {
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+
+    for (let i = -radius; i <= radius; i += 1) {
+      const cy = Math.min(height - 1, Math.max(0, i));
+      const idx = (cy * width + x) * 4;
+      rSum += src[idx];
+      gSum += src[idx + 1];
+      bSum += src[idx + 2];
+    }
+
+    for (let y = 0; y < height; y += 1) {
+      const dstIdx = (y * width + x) * 4;
+      dst[dstIdx] = Math.round(rSum / windowSize);
+      dst[dstIdx + 1] = Math.round(gSum / windowSize);
+      dst[dstIdx + 2] = Math.round(bSum / windowSize);
+      dst[dstIdx + 3] = 255;
+
+      const removeY = Math.min(height - 1, Math.max(0, y - radius));
+      const addY = Math.min(height - 1, Math.max(0, y + radius + 1));
+      const removeIdx = (removeY * width + x) * 4;
+      const addIdx = (addY * width + x) * 4;
+      rSum += src[addIdx] - src[removeIdx];
+      gSum += src[addIdx + 1] - src[removeIdx + 1];
+      bSum += src[addIdx + 2] - src[removeIdx + 2];
+    }
+  }
+}
+
+/**
+ * Precomputed 256-level RGB LUT for authentic Polaroid 600 chemical development:
+ * - Lifted charcoal shadows with subtle cool cyan-green cast (R:17, G:21, B:24)
+ * - Softened creamy warm highlights (R:247, G:244, B:237)
+ * - Neutral-warm midtones keeping food colors natural and appetizing
+ */
+const POLAROID_FILM_LUT = (() => {
+  const r = new Uint8ClampedArray(256);
+  const g = new Uint8ClampedArray(256);
+  const b = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i += 1) {
+    const x = i / 255;
+    // Gentle contrast softening (~0.94 slope)
+    const soft = Math.min(1, Math.max(0, 0.5 + (x - 0.5) * 0.94));
+    const midLift = Math.sin(Math.PI * x);
+    r[i] = Math.round(17 + soft * (247 - 17) + midLift * 2.5);
+    g[i] = Math.round(21 + soft * (244 - 21) + midLift * 1.0);
+    b[i] = Math.round(24 + soft * (237 - 24) - midLift * 1.0);
+  }
+  return { r, g, b };
+})();
+
+/**
+ * Applies Polaroid 600 RGB LUT, slight desaturation (~0.92), subtle monochrome film grain (~3.5%),
+ * and restrained corner optical vignette (<= 0.09) onto a photo canvas region (100% iOS Safari safe).
+ */
+function applyPolaroidFilmToRegion(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dpr: number,
+): void {
+  const px = Math.round(x * dpr);
+  const py = Math.round(y * dpr);
+  const pw = Math.round(w * dpr);
+  const ph = Math.round(h * dpr);
+  if (pw <= 0 || ph <= 0) return;
+
+  const imageData = ctx.getImageData(px, py, pw, ph);
+  const data = imageData.data;
+  const { r: rLut, g: gLut, b: bLut } = POLAROID_FILM_LUT;
+  const sat = 0.92;
+  // Deterministic lightweight monochrome grain (~3.5% opacity amplitude)
+  let seed = 0x5f3759df;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const lr = rLut[data[i]];
+    const lg = gLut[data[i + 1]];
+    const lb = bLut[data[i + 2]];
+
+    const luma = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+    // xorshift32 fast deterministic PRNG in [-1, 1]
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const grain = (((seed >>> 0) / 0xffffffff) * 2 - 1) * 8.5;
+
+    data[i] = Math.min(255, Math.max(0, Math.round(luma + (lr - luma) * sat + grain)));
+    data[i + 1] = Math.min(255, Math.max(0, Math.round(luma + (lg - luma) * sat + grain)));
+    data[i + 2] = Math.min(255, Math.max(0, Math.round(luma + (lb - luma) * sat + grain)));
+  }
+  ctx.putImageData(imageData, px, py);
+
+  // Restrained optical lens vignette (corners <= 0.09, zero artificial scratches/light leaks)
+  ctx.save();
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const innerR = Math.min(w, h) * 0.36;
+  const outerR = Math.hypot(w / 2, h / 2) * 1.04;
+  const vignette = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+  vignette.addColorStop(0, 'rgba(22, 24, 22, 0)');
+  vignette.addColorStop(0.68, 'rgba(22, 24, 22, 0.015)');
+  vignette.addColorStop(1, 'rgba(22, 24, 22, 0.085)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function drawBokehBackdrop(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  rotationSteps: number,
+  targetWidth: number,
+  targetHeight: number,
+  filmTexture: boolean,
+): void {
+  if (!img) {
+    ctx.fillStyle = '#D8D4CC';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    return;
+  }
+
+  // Offscreen 3:4 canvas -> light-medium 3-pass separable box blur -> smooth high-quality upscale
+  // Keeps soft recognizable silhouettes of plates/cups/table edges (1x equivalent ~12-14px Gaussian)
+  const thumbW = 240;
+  const thumbH = 320;
+  const offscreen = document.createElement('canvas');
+  offscreen.width = thumbW;
+  offscreen.height = thumbH;
+  const octx = offscreen.getContext('2d');
+  if (!octx) {
+    ctx.fillStyle = '#D8D4CC';
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+    return;
+  }
+
+  const rot = normalizeRotation(rotationSteps);
+  const swapped = rot === 1 || rot === 3;
+  const naturalW = img.naturalWidth || img.width || thumbW;
+  const naturalH = img.naturalHeight || img.height || thumbH;
+  const orientedW = swapped ? naturalH : naturalW;
+  const orientedH = swapped ? naturalW : naturalH;
+
+  // Cover 3:4 canvas and overscan by 1.10x to eliminate any edge bleed after blur
+  const coverScale = Math.max(thumbW / orientedW, thumbH / orientedH) * 1.10;
+  const drawW = naturalW * coverScale;
+  const drawH = naturalH * coverScale;
+
+  octx.save();
+  octx.translate(thumbW / 2, thumbH / 2);
+  if (rot !== 0) octx.rotate((rot * Math.PI) / 2);
+  octx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  octx.restore();
+
+  const imageData = octx.getImageData(0, 0, thumbW, thumbH);
+  const src = imageData.data;
+  const tmp = new Uint8ClampedArray(src.length);
+  const radius = 7; // 3-pass r=7 on 240px width ~ equivalent to 12-14px Gaussian blur at 1x (36-42px at 3x)
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    applyBoxBlurPassHorizontal(src, tmp, thumbW, thumbH, radius);
+    applyBoxBlurPassVertical(tmp, src, thumbW, thumbH, radius);
+  }
+
+  const { r: rLut, g: gLut, b: bLut } = POLAROID_FILM_LUT;
+  const sat = filmTexture ? 0.90 : 0.90;
+  const lumScale = filmTexture ? 0.96 : 0.95;
+  for (let i = 0; i < src.length; i += 4) {
+    const r = filmTexture ? rLut[src[i]] : src[i];
+    const g = filmTexture ? gLut[src[i + 1]] : src[i + 1];
+    const b = filmTexture ? bLut[src[i + 2]] : src[i + 2];
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    src[i] = Math.min(255, Math.max(0, Math.round((luma + (r - luma) * sat) * lumScale)));
+    src[i + 1] = Math.min(255, Math.max(0, Math.round((luma + (g - luma) * sat) * lumScale)));
+    src[i + 2] = Math.min(255, Math.max(0, Math.round((luma + (b - luma) * sat) * lumScale)));
+    src[i + 3] = 255;
+  }
+  octx.putImageData(imageData, 0, 0);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(offscreen, 0, 0, targetWidth, targetHeight);
+  // Light veil (0.07) so silhouettes stay airy while white polaroid pops cleanly via dual shadows
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.07)';
+  ctx.fillRect(0, 0, targetWidth, targetHeight);
+  ctx.restore();
+}
+
+function compositePolaroidOnBackdrop(
+  cardCanvas: HTMLCanvasElement,
+  backdrop: Exclude<PolaroidBackdropMode, 'pure'>,
+  photoImg: HTMLImageElement | null,
+  photoRotation: number,
+  filmTexture: boolean,
+): { canvas: HTMLCanvasElement; dpr: number } {
+  const frame = computePolaroidFrameLayout(backdrop, POLAROID_LAYOUT.width, POLAROID_LAYOUT.height);
+  const dpr = computeExportDpr(frame.canvasWidth, frame.canvasHeight);
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.round(frame.canvasWidth * dpr);
+  outCanvas.height = Math.round(frame.canvasHeight * dpr);
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) throw new Error('无法初始化 3:4 合成画布。');
+
+  ctx.scale(dpr, dpr);
+
+  if (backdrop === 'mount') {
+    ctx.fillStyle = POLAROID_MOUNT_LAYOUT.mountBg;
+    ctx.fillRect(0, 0, frame.canvasWidth, frame.canvasHeight);
+  } else {
+    drawBokehBackdrop(ctx, photoImg, photoRotation, frame.canvasWidth, frame.canvasHeight, filmTexture);
+  }
+
+  // Dual-layer soft drop shadows (3x reference: Ambient offsetY=48/blur=110, Contact offsetY=12/blur=28)
+  const inset = 0.5;
+  ctx.save();
+  ctx.shadowColor = backdrop === 'mount' ? 'rgba(0, 0, 0, 0.08)' : 'rgba(0, 0, 0, 0.12)';
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 48 / 3;
+  ctx.shadowBlur = 110 / 3;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(
+    frame.cardX + inset,
+    frame.cardY + inset,
+    frame.cardWidth - inset * 2,
+    frame.cardHeight - inset * 2,
+  );
+  ctx.restore();
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.10)';
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 12 / 3;
+  ctx.shadowBlur = 28 / 3;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(
+    frame.cardX + inset,
+    frame.cardY + inset,
+    frame.cardWidth - inset * 2,
+    frame.cardHeight - inset * 2,
+  );
+  ctx.restore();
+
+  // Draw crisp 3x Polaroid body cleanly over shadows
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cardCanvas, frame.cardX, frame.cardY, frame.cardWidth, frame.cardHeight);
+  ctx.restore();
+
+  return { canvas: outCanvas, dpr };
+}
+
 export async function renderPolaroidToImage(
   meal: Meal,
   options: PolaroidOptions,
@@ -407,7 +718,8 @@ export async function renderPolaroidToImage(
 
   const safeIndex = clampPolaroidPhotoIndex(meal, options.photoIndex);
   const photo = meal.photos[safeIndex] ?? null;
-  const meta = formatPolaroidEditorialMeta(meal, options.showTime, config, options.serialNumber ?? 1);
+  const filmTexture = Boolean(options.filmTexture);
+  const meta = formatPolaroidEditorialMeta(meal, false, config, options.serialNumber ?? 1);
   const formattedTitle = formatPolaroidTitleRuns(meta.foodTitle);
   const titleTypo = selectPolaroidTitleTypography(formattedTitle.displayText);
 
@@ -452,7 +764,7 @@ export async function renderPolaroidToImage(
   ctx.stroke();
   ctx.restore();
 
-  // 2. Photo window (x=24, y=24, 372x372, clean photo + single top-left directional inner shadows)
+  // 2. Photo window (x=24, y=24, 372x372, clean photo + optional Polaroid 600 LUT + single top-left directional inner shadows)
   if (photo && img) {
     drawComposedPhotoToCanvas(
       ctx,
@@ -462,8 +774,11 @@ export async function renderPolaroidToImage(
       borderSide,
       photoSize,
       photoSize,
-      { warmFilm: options.warmFilm },
+      { warmFilm: false },
     );
+    if (filmTexture) {
+      applyPolaroidFilmToRegion(ctx, borderSide, borderSide, photoSize, photoSize, dpr);
+    }
   } else {
     ctx.fillStyle = '#EAE7E0';
     ctx.fillRect(borderSide, borderSide, photoSize, photoSize);
@@ -635,13 +950,23 @@ export async function renderPolaroidToImage(
   ctx.drawImage(inkCanvas, 0, 0, width, height);
   ctx.restore();
 
-  const blob = await canvasToPngBlob(canvas);
-  const dataUrl = canvas.toDataURL('image/png');
+  const backdrop: PolaroidBackdropMode = options.backdrop ?? 'pure';
+  let exportCanvas = canvas;
+  let exportDpr = dpr;
+
+  if (backdrop !== 'pure') {
+    const composited = compositePolaroidOnBackdrop(canvas, backdrop, img, photo?.rotation ?? 0, filmTexture);
+    exportCanvas = composited.canvas;
+    exportDpr = composited.dpr;
+  }
+
+  const blob = await canvasToPngBlob(exportCanvas);
+  const dataUrl = exportCanvas.toDataURL('image/png');
   return {
     dataUrl,
     blob,
-    width: canvas.width,
-    height: canvas.height,
-    dpr,
+    width: exportCanvas.width,
+    height: exportCanvas.height,
+    dpr: exportDpr,
   };
 }
